@@ -476,9 +476,14 @@ details[open] summary {
   background: var(--surface);
 }
 
-.segment > button {
+.segment {
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) auto;
+  grid-template-columns: 42px minmax(0, 1fr);
+}
+
+.segment .title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -486,6 +491,7 @@ details[open] summary {
   border: 0;
   border-radius: var(--radius);
   background: none;
+  padding-left: 0;
   text-align: left;
 }
 
@@ -500,14 +506,40 @@ details[open] summary {
   font-size: 0.9rem;
 }
 
-.swatch {
-  width: 14px;
-  height: 14px;
+.segment .swatch {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+}
+
+.swatch::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--color);
   border-radius: 3px;
   background: var(--color);
 }
 
+.swatch:hover::before {
+  scale: 1.25;
+}
+
+.off .swatch::before {
+  background: none;
+  opacity: 0.6;
+}
+
+.off .name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
 .segment form {
+  grid-column: 1 / -1;
   display: grid;
   gap: 14px;
   padding: 4px 14px 14px;

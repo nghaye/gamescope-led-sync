@@ -57,6 +57,24 @@ pub struct Engine {
 impl Engine {
     /// `frame` is the newest image and its number, if the capture runs.
     pub fn tick(&mut self, state: &mut State, frame: Option<(&Frame, u64)>) -> Action {
+        let mut action = self.choose(state, frame);
+        // Whatever the mode, a disabled segment stays off.
+        if let Action::Show(colors) = &mut action {
+            let segments = match &state.draft {
+                Some(draft) if state.calibration.is_none() => &draft.segments,
+                _ => &state.config.segments,
+            };
+            for s in segments.iter().filter(|s| !s.enabled) {
+                // `keep-last` may hold the colors of a shorter strip.
+                for color in colors.iter_mut().skip(s.first_led).take(s.leds) {
+                    *color = [0; 3];
+                }
+            }
+        }
+        action
+    }
+
+    fn choose(&mut self, state: &mut State, frame: Option<(&Frame, u64)>) -> Action {
         let fresh = frame.filter(|(_, number)| *number != self.frame_number);
         let brightness = state.config.light.brightness as f32;
 
@@ -221,6 +239,36 @@ mod tests {
             s.config.light.smoothness = 0.5;
         }
         (app, Engine::default())
+    }
+
+    #[test]
+    fn a_disabled_segment_is_off_in_every_mode() {
+        let (app, mut engine) = setup("disabled");
+        let mut s = app.state();
+        let frame = flat(80);
+        let mut lit = |s: &mut State, frame| {
+            let colors = shown(engine.tick(s, frame));
+            assert_eq!(colors.len(), 5);
+            colors.iter().map(|c| *c != [0; 3]).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lit(&mut s, Some((&frame, 1))),
+            [true, true, false, true, true]
+        );
+        s.config.segments[1].enabled = false;
+        let off = [true, true, false, false, false];
+        s.config.capture.idle = Idle::KeepLast;
+        assert_eq!(lit(&mut s, None), off, "keep-last");
+        assert_eq!(lit(&mut s, Some((&frame, 1))), off, "capture");
+        s.draft = Some(Draft {
+            segments: s.config.segments.clone(),
+            live: false,
+            seen: Instant::now(),
+        });
+        assert_eq!(lit(&mut s, None), off, "identify");
+        s.draft = None;
+        s.calibration = Some(Calibration::new());
+        assert_eq!(lit(&mut s, None), off, "calibration");
     }
 
     #[test]

@@ -35,6 +35,7 @@ gamma = [1.0, 1.0, 1.0]
 #   first_led   number of its first LED on the strip
 #   leds        number of LEDs
 #   start       position of the first LED
+#   enabled     false keeps the LEDs of the segment off (default true)
 #   direction   up, down, left or right
 #   thickness   depth of screen read, in % of the screen height (default 8)
 #   length      % of the distance left to the screen limit (default 100)

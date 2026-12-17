@@ -323,6 +323,7 @@ fn cells_json(segments: &[Segment]) -> Value {
                 "first_led": s.first_led,
                 "leds": s.leds,
                 "direction": s.direction,
+                "enabled": s.enabled,
                 "color": identify_color(i),
                 "cells": cells,
             })
@@ -472,6 +473,28 @@ fn patch_config(app: &App, patch: Value) -> Outcome {
 struct NewDraft {
     segments: Vec<Segment>,
     live: bool,
+    /// Index of the last segment changed, to solve an overlap in its favor.
+    edited: Option<usize>,
+}
+
+/// Why a draft is refused and, for an overlap, the fix or why there is none.
+fn refused_draft(message: &str, segments: &[Segment], edited: Option<usize>) -> Reply {
+    let room = edited.and_then(|i| layout::make_room(segments, i));
+    let (fix, no_fix) = match room {
+        Some(Ok(fix)) => (
+            Some(json!({
+                "segment": fix.segment,
+                "first_led": fix.first_led,
+                "leds": fix.leds,
+            })),
+            None,
+        ),
+        Some(Err(reason)) => (None, Some(reason)),
+        None => (None, None),
+    };
+    let mut reply = Reply::json(json!({ "error": message, "fix": fix, "no_fix": no_fix }));
+    reply.status = 400;
+    reply
 }
 
 #[derive(Deserialize)]
@@ -502,8 +525,12 @@ fn post(app: &App, path: &str, body: &str) -> Outcome {
             ok()
         },
         "/api/draft" => {
-            let NewDraft { segments, live } = parse(body)?;
-            layout::validate(&segments).map_err(bad_request)?;
+            let NewDraft {
+                segments,
+                live,
+                edited,
+            } = parse(body)?;
+            layout::validate(&segments).map_err(|e| refused_draft(&e, &segments, edited))?;
             let cells = cells_json(&segments);
             app.state().draft = Some(Draft {
                 segments,
@@ -558,8 +585,8 @@ fn calibrate(app: &App, action: &str, body: &str) -> Outcome {
 
     let mut state = app.state();
     if action == "start" {
-        if state.config.segments.is_empty() {
-            return Err(bad_request("define the LED layout first"));
+        if !state.config.segments.iter().any(|s| s.enabled) {
+            return Err(bad_request("the layout needs at least one enabled segment"));
         }
         state.draft = None;
         state.calibration = Some(Calibration::new());
@@ -724,6 +751,20 @@ mod tests {
             json!({ "segments": [segment, segment], "live": false }),
         );
         assert_eq!(status, 400, "{reply}");
+        assert!(reply["fix"].is_null() && reply["no_fix"].is_null());
+        let mut next = segment.clone();
+        next["name"] = json!("b");
+        next["first_led"] = json!(2);
+        let (status, reply) = c.post(
+            "/api/draft",
+            json!({ "segments": [segment, next], "live": false, "edited": 0 }),
+        );
+        assert_eq!(status, 400, "{reply}");
+        assert!(reply["error"].as_str().unwrap().contains("both use LED 2"));
+        assert_eq!(
+            reply["fix"],
+            json!({ "segment": 1, "first_led": 4, "leds": 2 })
+        );
         c.post("/api/config", json!({ "segment": [segment] }));
         assert!(c.app.state().draft.is_none());
         assert_eq!(Config::load(&c.path).unwrap().segments.len(), 1);

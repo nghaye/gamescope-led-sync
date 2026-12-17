@@ -39,6 +39,10 @@ The depth of screen a segment reads, as a share of the screen height whatever
 the direction.
 _Avoid_: band, width
 
+**Disabled segment**:
+A segment whose LEDs stay off. It keeps its place in the layout and its LEDs.
+_Avoid_: hidden, inactive
+
 **Unassigned LED**:
 An LED that belongs to no segment. It stays black.
 _Avoid_: extra LED, gap

@@ -63,6 +63,9 @@ The strip follows every change at once. **Identify segments** gives each segment
 its own color, with its first LED in white: the quickest way to check the
 numbers and the direction. Nothing is kept until you press **Save layout**.
 
+Click the colored square of a segment to turn its LEDs off or on again. If a
+segment takes LEDs from its neighbor, the page offers to shorten the neighbor.
+
 LEDs outside the TV can read any part of the screen. For a speaker on the left,
 use the left edge like the LEDs of the TV: several segments can share an area.
 

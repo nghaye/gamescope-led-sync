@@ -64,6 +64,9 @@ pixel.
   the TV do.
 - Two segments may not share an LED. Such a layout is rejected.
 - Unassigned LEDs are sent as black.
+- A disabled segment keeps its LEDs, so they cannot be given to another one, but
+  they are always sent as black. WLED still controls them when the daemon gives
+  the strip back.
 
 ### 3.3 Editing
 
@@ -73,7 +76,13 @@ computes the cells of the preview, so the page cannot disagree with it.
 
 On the Light tab, the preview shows the captured image with the LEDs around the
 TV. Segments that share a part of an edge are stacked outwards, in the order of
-the layout. The image is only fetched when it changed and the tab is visible.
+the layout. The image is only fetched when it changed and the tab is visible, at
+most four times per second.
+
+When the edited segment overlaps exactly one other, the page offers to take the
+LEDs from that one: its LED range shrinks, its place on the screen does not
+change. It refuses when the edited segment overlaps several others, covers one
+entirely or falls in the middle of one.
 
 A draft disappears when it is saved, closed, or when its page stops polling for
 10 s.
@@ -106,7 +115,7 @@ leans orange without tinting the whites.
 1. Saturation and gamma are neutral for the whole procedure. The correction is
    off. Brightness applies.
 2. Twenty colors are shown full screen on the TV, one at a time, while every
-   assigned LED shows the same color. Three sliders adjust the LEDs only.
+   enabled LED shows the same color. Three sliders adjust the LEDs only.
 3. The reference of each color is **what the capture measures**, not the nominal
    value: gamescope converts the image when the TV is in HDR. The nominal value
    replaces a measure that is missing, uneven or implausible, and the page says

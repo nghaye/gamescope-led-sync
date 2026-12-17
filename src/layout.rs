@@ -87,6 +87,62 @@ pub fn validate(segments: &[Segment]) -> Result<(), String> {
     Ok(())
 }
 
+/// How to end the overlap caused by editing one segment.
+#[derive(Debug, PartialEq)]
+pub struct Fix {
+    /// Index of the segment to shorten, and its new LEDs.
+    pub segment: usize,
+    pub first_led: usize,
+    pub leds: usize,
+}
+
+/// Take the LEDs that the edited segment needs from the one it overlaps. None
+/// if it overlaps nothing, an explanation if there is no obvious answer.
+pub fn make_room(segments: &[Segment], edited: usize) -> Option<Result<Fix, String>> {
+    let range = |s: &Segment| (s.first_led, s.first_led.saturating_add(s.leds));
+    let segment = segments.get(edited)?;
+    let (start, end) = range(segment);
+    let overlapped: Vec<usize> = (0..segments.len())
+        .filter(|&i| {
+            let (first, last) = range(&segments[i]);
+            i != edited && first.max(start) < last.min(end)
+        })
+        .collect();
+    let (name, &other) = (&segment.name, overlapped.first()?);
+    if overlapped.len() > 1 {
+        let names: Vec<String> = overlapped
+            .iter()
+            .map(|&i| format!("“{}”", segments[i].name))
+            .collect();
+        return Some(Err(format!(
+            "“{name}” overlaps several segments: {}.",
+            names.join(", ")
+        )));
+    }
+    let (first, last) = range(&segments[other]);
+    let (first_led, stop) = match (first < start, last > end) {
+        (false, true) => (end, last),
+        (true, false) => (first, start),
+        (false, false) => {
+            return Some(Err(format!(
+                "“{}” would have no LED left.",
+                segments[other].name
+            )));
+        },
+        (true, true) => {
+            return Some(Err(format!(
+                "“{name}” is in the middle of “{}”.",
+                segments[other].name
+            )));
+        },
+    };
+    Some(Ok(Fix {
+        segment: other,
+        first_led,
+        leds: stop - first_led,
+    }))
+}
+
 /// Length of the strip covered by the layout.
 pub fn strip_len(segments: &[Segment]) -> usize {
     segments
@@ -219,6 +275,40 @@ mod tests {
     use {super::*, crate::config::tests::segment};
 
     const WIDE: f64 = 16.0 / 9.0;
+
+    #[test]
+    fn make_room_shortens_the_one_overlapped_segment() {
+        // Ranges of segments a, b, c...; the edited one is given by its index.
+        let room = |ranges: &[(usize, usize)], edited| {
+            let segments: Vec<Segment> = ranges
+                .iter()
+                .zip(["a", "b", "c"])
+                .map(|(&(first, leds), name)| segment(name, first, leds))
+                .collect();
+            make_room(&segments, edited)
+        };
+        let fix = |segment, first_led, leds| {
+            Some(Ok(Fix {
+                segment,
+                first_led,
+                leds,
+            }))
+        };
+        // The edited segment grew over the start of the next one...
+        assert_eq!(room(&[(0, 40), (38, 46), (84, 84)], 0), fix(1, 40, 44));
+        // ...or moved over the end of the previous one.
+        assert_eq!(room(&[(0, 38), (36, 48), (84, 84)], 1), fix(0, 0, 36));
+        assert_eq!(room(&[(0, 38), (38, 46)], 0), None, "neighbors");
+        assert_eq!(room(&[(0, 38)], 5), None);
+        assert_eq!(room(&[(usize::MAX, 9), (0, 3)], 0), None);
+
+        let refusal =
+            |ranges: &[(usize, usize)], edited| room(ranges, edited).unwrap().unwrap_err();
+        let several = refusal(&[(0, 90), (38, 46), (84, 84)], 0);
+        assert!(several.contains("“b”, “c”"), "{several}");
+        assert!(refusal(&[(0, 90), (38, 46)], 0).contains("no LED left"));
+        assert!(refusal(&[(10, 5), (0, 46)], 0).contains("middle"));
+    }
 
     #[test]
     fn bmp_skips_the_padding_and_shrinks() {

@@ -76,6 +76,9 @@ pub struct Web {
 #[serde(deny_unknown_fields)]
 pub struct Segment {
     pub name: String,
+    /// A disabled segment keeps its LEDs, but they stay off.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     pub first_led: usize,
     pub leds: usize,
     /// Position of the first LED: (0, 0) bottom left, (1, 1) top right.
@@ -96,6 +99,10 @@ pub enum Direction {
     Down,
     Left,
     Right,
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 fn default_thickness() -> f64 {
@@ -284,6 +291,7 @@ pub mod tests {
     pub fn segment(name: &str, first_led: usize, leds: usize) -> Segment {
         Segment {
             name: name.into(),
+            enabled: true,
             first_led,
             leds,
             start: [0.0, 0.0],
@@ -327,11 +335,12 @@ pub mod tests {
     }
 
     #[test]
-    fn segment_thickness_and_length_have_defaults() {
+    fn optional_segment_keys_have_defaults() {
         let config = Config::parse(
             "[[segment]]\nname = \"a\"\nfirst_led = 0\nleds = 3\nstart = [0, 0]\ndirection = \"up\"\n",
         )
         .unwrap();
+        assert!(config.segments[0].enabled);
         assert_eq!(config.segments[0].thickness, 8.0);
         assert_eq!(config.segments[0].length, 100.0);
     }

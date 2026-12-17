@@ -11,14 +11,16 @@ let cells = []; // where the daemon places them
 let selected = 0;
 let dirty = false;
 let liveMode = false;
-let layoutError = "";
+let edited = null; // the last segment changed
+let layoutError = null; // { error, fix, no_fix } from the daemon
 
 // ---------------------------------------------------------------- helpers
 
 class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, data) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -35,7 +37,7 @@ async function api(path, body) {
   }
   const data = await response.json();
   if (response.status === 401 && path !== "login") showLogin();
-  if (!response.ok) throw new ApiError(response.status, data.error);
+  if (!response.ok) throw new ApiError(response.status, data.error, data);
   return data;
 }
 
@@ -268,26 +270,47 @@ function lightPanel() {
 
 const pushDraft = throttled(async () => {
   try {
-    cells = (await api("draft", { segments, live: liveMode })).cells;
-    layoutError = "";
+    const index = segments.indexOf(edited);
+    cells = (await api("draft", { segments, live: liveMode, edited: index < 0 ? null : index })).cells;
+    layoutError = null;
   } catch (e) {
     if (e.status !== 400) throw e;
-    layoutError = e.message; // the strip keeps the last valid draft
+    layoutError = e.data; // the strip keeps the last valid draft
   }
   drawn = null;
   renderLayoutError();
 }, 60);
 
-function changed() {
+function changed(segment = edited) {
+  edited = segment;
   dirty = true;
   $("savebar").hidden = false;
   pushDraft();
 }
 
 function renderLayoutError() {
-  const node = $("layout-error");
-  if (node) node.textContent = layoutError;
-  $("save").disabled = layoutError !== "";
+  const { error: text, fix, no_fix } = layoutError ?? {};
+  const message = $("savebar").querySelector("p");
+  message.className = text ? "error" : "";
+  message.textContent = !text
+    ? "The layout has unsaved changes."
+    : `${text}.${no_fix ? ` ${no_fix} Fix it by hand.` : ""}`;
+  $("save").disabled = Boolean(text);
+  const target = fix && segments[fix.segment];
+  $("fix").hidden = !target;
+  if (target) {
+    const last = fix.first_led + fix.leds - 1;
+    $("fix").textContent = `Shorten “${target.name}” to LEDs ${fix.first_led}–${last}`;
+  }
+}
+
+/** Take the missing LEDs from the segment that the edited one overlaps. */
+function fixOverlap() {
+  const { segment, first_led, leds } = layoutError.fix;
+  Object.assign(segments[segment], { first_led, leds });
+  $("fix").hidden = true; // until the daemon answers
+  changed();
+  render();
 }
 
 const DIRECTIONS = [
@@ -302,13 +325,13 @@ function segmentForm(segment, title) {
     return (v) => {
       segment[key] = convert(v);
       title();
-      changed();
+      changed(segment);
     };
   };
   const axis = (i, label) =>
     stepper(label, { min: 0, max: 1, step: 0.01, value: segment.start[i] }, (v) => {
       segment.start[i] = v;
-      changed();
+      changed(segment);
     });
   const corners = [1, 0.5, 0].flatMap((y) =>
     [0, 0.5, 1].map((x) =>
@@ -319,7 +342,7 @@ function segmentForm(segment, title) {
         "aria-pressed": `${segment.start[0] === x && segment.start[1] === y}`,
         onclick: () => {
           segment.start = [x, y];
-          changed();
+          changed(segment);
           render();
         },
       }),
@@ -329,6 +352,7 @@ function segmentForm(segment, title) {
   return h(
     "form",
     { onsubmit: (e) => e.preventDefault() },
+    toggle("Enabled", segment.enabled, (on) => enable(segment, on)),
     h(
       "label.field",
       {},
@@ -367,7 +391,7 @@ function segmentForm(segment, title) {
         onclick: () => {
           segments.splice(segments.indexOf(segment), 1);
           selected = Math.max(0, selected - 1);
-          changed();
+          changed(null);
           render();
         },
       },
@@ -376,22 +400,40 @@ function segmentForm(segment, title) {
   );
 }
 
+function enable(segment, on) {
+  segment.enabled = on;
+  changed(segment);
+  render();
+}
+
 function segmentItem(segment, i) {
   const name = h("span.name");
   const range = h("span.range");
   const title = () => {
     name.textContent = segment.name || "Unnamed";
-    range.textContent = `${segment.first_led}–${segment.first_led + segment.leds - 1}`;
+    const leds = `${segment.first_led}–${segment.first_led + segment.leds - 1}`;
+    range.textContent = segment.enabled ? leds : `Off · ${leds}`;
   };
   title();
   const open = i === selected;
   return h(
-    "li.segment",
+    `li.segment${segment.enabled ? "" : ".off"}`,
     {},
+    h("button.swatch", {
+      type: "button",
+      role: "switch",
+      title: segment.enabled ? "Disable this segment" : "Enable this segment",
+      "aria-label": `Enable ${segment.name}`,
+      "aria-checked": `${segment.enabled}`,
+      style: `--color: ${css(identifyColor(i))}`,
+      onclick: () => {
+        enable(segment, !segment.enabled);
+        document.querySelectorAll(".swatch")[i].focus(); // the list was drawn again
+      },
+    }),
     h(
-      "button",
+      "button.title",
       { type: "button", "aria-expanded": `${open}`, onclick: () => select(open ? -1 : i) },
-      h("span.swatch", { style: `--color: ${css(identifyColor(i))}` }),
       name,
       range,
     ),
@@ -415,6 +457,7 @@ function addSegment() {
   while (segments.some((s) => s.name === `Segment ${n}`)) n++;
   segments.push({
     name: `Segment ${n}`,
+    enabled: true,
     first_led: end,
     leds: left > 0 ? left : 30,
     start: [0, 0],
@@ -423,7 +466,7 @@ function addSegment() {
     length: 100,
   });
   selected = segments.length - 1;
-  changed();
+  changed(segments[selected]);
   render();
 }
 
@@ -447,7 +490,6 @@ function layoutPanel() {
         pushDraft();
       },
     ),
-    h("p.error", { id: "layout-error", role: "alert" }, layoutError),
     h("ul.segments", {}, segments.map(segmentItem)),
     h("button", { type: "button", onclick: addSegment }, "Add a segment"),
   ];
@@ -469,7 +511,7 @@ async function saveLayout() {
 
 function discardLayout() {
   dirty = false;
-  layoutError = "";
+  layoutError = null;
   adopt(state);
   $("savebar").hidden = true;
   if (tab() === "layout") pushDraft();
@@ -846,14 +888,18 @@ let drawn = null; // the colors on the canvas, null to draw again
 let image = null; // what the capture sees, on the Light tab only
 let imageNumber = null;
 let imageLoading = false;
+let imageAt = 0;
+const IMAGE_DELAY = 250; // ms: 4 images per second at most
 
 /** Fetch the captured image if it changed and someone is looking at it. */
 async function refreshImage() {
   if (tab() !== "light" || document.hidden || imageLoading || live.image === imageNumber) return;
   const number = live.image;
+  if (number !== null && performance.now() - imageAt < IMAGE_DELAY) return;
   let next = null;
   if (number !== null) {
     imageLoading = true;
+    imageAt = performance.now();
     next = new Image();
     next.src = `api/image?${number}`;
     // The capture may stop in between: the next poll tells.
@@ -887,9 +933,9 @@ function fit(canvas) {
   return [width, height, scale];
 }
 
-/** The selected segment is drawn last: others may read the same area. */
+/** Several segments may read the same area: lit ones cover disabled ones, and the selected one is on top. */
 function drawingOrder() {
-  const order = [...cells.keys()];
+  const order = [...cells.keys()].sort((a, b) => cells[a].enabled - cells[b].enabled);
   if (tab() !== "layout" || !cells[selected]) return order;
   return [...order.filter((i) => i !== selected), selected];
 }
@@ -1139,6 +1185,7 @@ $("capture").addEventListener("change", (e) =>
   api("capture", { paused: !e.target.checked }).catch((err) => showError(err.message)),
 );
 $("save").addEventListener("click", saveLayout);
+$("fix").addEventListener("click", fixOverlap);
 $("discard").addEventListener("click", discardLayout);
 addEventListener("hashchange", tabChanged);
 addEventListener("beforeunload", (e) => {
