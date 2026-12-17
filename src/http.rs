@@ -794,7 +794,7 @@ mod tests {
             let mut r = tiny_http::TestRequest::new()
                 .with_remote_addr("192.168.1.9:5000".parse().unwrap())
                 .with_path("/api/state")
-                .with_header(Header::from_bytes("Host", "192.168.1.101:8787").unwrap());
+                .with_header(Header::from_bytes("Host", "192.168.1.2:8787").unwrap());
             if let Some(cookie) = cookie {
                 r = r.with_header(Header::from_bytes("Cookie", cookie).unwrap());
             }

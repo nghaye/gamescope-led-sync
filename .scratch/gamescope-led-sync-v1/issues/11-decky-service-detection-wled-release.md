@@ -1,6 +1,6 @@
 # 11: Decky plugin does not see the running service (capture switch greyed out) + capture OFF must release the WLED
 
-**Reported by the owner (2026-11-19), reproduced live on cachyos-bc250:**
+**Reported by the owner (2026-11-19), reproduced live:**
 
 1. The plugin's main page shows the service as not running although
    `systemctl --user is-active gamescope-led-sync` says `active`, so the
