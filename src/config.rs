@@ -174,8 +174,17 @@ fn check_range(name: &str, value: f64, min: f64, max: f64) -> Result<(), ConfigE
 
 impl Config {
     pub fn parse(text: &str) -> Result<Config, ConfigError> {
-        let config: Config =
-            toml::from_str(text).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let config: Config = toml::from_str(text).map_err(|e| {
+            let old = text
+                .parse::<toml::Table>()
+                .is_ok_and(|t| t.contains_key("layout"));
+            ConfigError::Invalid(if old {
+                "it was written for a version before 1.0. Describe the strip again in Layout."
+                    .into()
+            } else {
+                e.to_string()
+            })
+        })?;
         config.validate()?;
         Ok(config)
     }
@@ -297,7 +306,7 @@ pub mod tests {
     fn unknown_keys_are_rejected() {
         assert!(error("[light]\nbrigthness = 1.0\n").contains("brigthness"));
         // A 0.x file must not be half understood.
-        assert!(error("[layout]\ntop = 84\n").contains("layout"));
+        assert!(error("[layout]\ntop = 84\n").contains("before 1.0"));
     }
 
     #[test]

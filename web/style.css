@@ -12,6 +12,7 @@
   --bad: #ff8f85;
   --radius: 10px;
   font: 16px / 1.5 system-ui, sans-serif;
+  scrollbar-gutter: stable;
 }
 
 * {

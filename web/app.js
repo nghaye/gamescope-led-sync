@@ -588,7 +588,7 @@ function calibrationStep(c) {
 const measuredText = (c) =>
   c.measured
     ? "The TV shows this color."
-    : `The color is not visible on the TV. Open ${location.origin}/screen in a browser on the TV if it does not appear by itself.`;
+    : `The color is not visible on the TV. Open ${state.url}/screen in a browser on the TV if it does not appear by itself.`;
 
 function calibrationReview(c) {
   const { corrected, nominal } = c.review;

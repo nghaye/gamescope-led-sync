@@ -266,7 +266,7 @@ pub mod tests {
         let (app, path) = app("old", Some(old));
         let mut s = app.state();
         assert_eq!(s.config, Config::default());
-        assert!(s.config_error.is_some());
+        assert!(s.config_error.as_ref().unwrap().contains("before 1.0"));
         let mut config = s.config.clone();
         config.light.gamma = 1.5;
         s.save(config.clone()).unwrap();
