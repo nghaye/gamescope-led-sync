@@ -357,6 +357,7 @@ fn state_json(state: &State) -> Value {
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "url": page_url(state),
+        "revision": state.revision,
         "config": config,
         "config_error": state.config_error,
         "has_password": has_password,
@@ -400,6 +401,7 @@ fn get(app: &App, path: &str, query: &str) -> Outcome {
                 .collect();
             Ok(Reply::json(json!({
                 "colors": colors,
+                "revision": state.revision,
                 "status": status_json(&state),
                 "draft": state.draft.is_some(),
                 "calibration": state.calibration.as_ref().map(calibration_json),

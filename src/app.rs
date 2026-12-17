@@ -57,6 +57,8 @@ type Signature = (i64, i64, u64, u64);
 
 pub struct State {
     pub config: Config,
+    /// Changes with the config, so an open page knows when to read it again.
+    pub revision: u64,
     /// Why the file on disk is not the active config.
     pub config_error: Option<String>,
     path: PathBuf,
@@ -118,6 +120,7 @@ impl App {
             state: Mutex::new(State {
                 paused: config.capture.start_paused,
                 config,
+                revision: 0,
                 config_error,
                 path,
                 signature,
@@ -167,6 +170,7 @@ impl State {
             return;
         }
         self.signature = now;
+        self.revision += 1;
         if now.is_none() {
             return; // deleted: keep going with the current config
         }
@@ -196,6 +200,7 @@ impl State {
         }
         config.write(&self.path)?;
         self.signature = signature(&self.path);
+        self.revision += 1;
         self.config = config;
         self.config_error = None;
         Ok(())

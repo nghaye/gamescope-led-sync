@@ -18,7 +18,7 @@ pub struct Report {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(4)))
+        .timeout_global(Some(Duration::from_secs(3)))
         .max_redirects(0)
         .build()
         .into()
@@ -34,10 +34,15 @@ fn url(host: &str, path: &str) -> String {
 }
 
 fn get(host: &str, path: &str) -> Result<Value, String> {
-    let text = agent()
-        .get(url(host, path))
-        .call()
-        .and_then(|mut r| r.body_mut().read_to_string())
+    let request = || {
+        agent()
+            .get(url(host, path))
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_string())
+    };
+    // An ESP32 on Wi-Fi misses a request now and then.
+    let text = request()
+        .or_else(|_| request())
         .map_err(|e| format!("no answer from {host}: {e}"))?;
     serde_json::from_str(&text).map_err(|_| format!("{host} answers, but it is not WLED"))
 }

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Gamescope LED Sync</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <form id="login" class="login" hidden>
+      <h1>Gamescope LED Sync</h1>
+      <label class="field">
+        <span>Password</span>
+        <input name="password" type="password" autocomplete="current-password" required />
+      </label>
+      <p class="error" role="alert"></p>
+      <button class="primary">Log in</button>
+    </form>
+
+    <div id="app" hidden>
+      <header>
+        <h1>Gamescope LED Sync</h1>
+        <p id="status" role="status"></p>
+        <label class="switch">
+          <span>Capture</span>
+          <input id="capture" type="checkbox" role="switch" />
+        </label>
+      </header>
+
+      <div id="notices"></div>
+
+      <nav id="tabs" aria-label="Sections">
+        <a href="#light">Light</a>
+        <a href="#layout">Layout</a>
+        <a href="#calibration">Calibration</a>
+        <a href="#controller">Controller</a>
+      </nav>
+
+      <main>
+        <section id="panel"></section>
+        <aside aria-label="Preview">
+          <div class="tv">
+            <canvas id="glow" width="160" height="90" aria-hidden="true"></canvas>
+            <canvas id="screen" role="img" aria-label="LED segments on the screen"></canvas>
+            <p id="empty" hidden>No LED segments yet. Add them in Layout.</p>
+          </div>
+          <canvas id="strip" role="img" aria-label="The strip, in LED order"></canvas>
+        </aside>
+      </main>
+
+      <footer id="savebar" hidden>
+        <p>The layout has unsaved changes.</p>
+        <button id="discard">Discard</button>
+        <button id="save" class="primary">Save layout</button>
+      </footer>
+    </div>
+    <div id="tooltip" hidden></div>
+  </body>
+</html>

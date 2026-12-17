@@ -1,12 +1,13 @@
 {
   "name": "gamescope-led-sync",
   "version": "1.0.0",
-  "description": "Decky Loader plugin for gamescope-led-sync: live configuration of the WLED ambient backlight daemon",
+  "description": "Decky Loader plugin for gamescope-led-sync",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c -w",
-    "check": "tsc --noEmit && biome lint --error-on-warnings ."
+    "check": "tsc --noEmit && biome ci .",
+    "check:web": "cd ../web && ../plugin/node_modules/.bin/biome ci ."
   },
   "license": "Apache-2.0",
   "dependencies": {
