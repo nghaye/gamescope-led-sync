@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev pkg-config clang
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/version.sh
+      - run: npm ci
+        working-directory: plugin
+      - name: plugin frontend
+        working-directory: plugin
+        run: npm run check && npm run build
+      - name: configuration page
+        working-directory: plugin
+        run: npm run check:web
+      - name: plugin backend
+        run: python3 -m unittest discover -s plugin/tests -v
+
+  package:
+    needs: [rust, plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev pkg-config clang
+      - run: scripts/package-plugin.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gamescope-led-sync-decky
+          path: dist/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: the tag must match the version
+        run: test "$(scripts/version.sh)" = "${GITHUB_REF_NAME#v}"
+      - uses: actions/download-artifact@v4
+        with:
+          name: gamescope-led-sync-decky
+          path: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

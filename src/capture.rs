@@ -1,15 +1,10 @@
-//! PipeWire capture: node discovery, stream negotiation with
-//! gamescope's custom fields, and the per-tick processing loop.
+//! PipeWire capture: finds gamescope's node, negotiates a small image with its
+//! custom fields, and publishes the newest frame (SPEC §6).
 
 use {
     crate::{
-        cli::Config,
-        geometry::{
-            Frame, apply_offset, chain, edge_means, grade_color, grade_rgb8, sampled_rgb,
-            shape_colors,
-        },
-        output::{Preview, WledSender, write_png},
-        reload::{self, Reloader},
+        app::{App, CaptureState},
+        layout::Frame,
     },
     pipewire::{
         self as pw,
@@ -33,88 +28,48 @@ use {
         cell::{Cell, RefCell},
         io::Cursor,
         rc::Rc,
-        sync::atomic::{AtomicBool, Ordering},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread::sleep,
         time::{Duration, Instant},
     },
 };
 
 // gamescope's custom negotiation fields, from src/pipewire_gamescope.hpp
-// (checked at tag 3.16.28). requested_size asks gamescope to composite
-// the capture at a smaller size on the GPU; both are optional on
-// gamescope's side of the parse.
+// (checked at tag 3.16.28). requested_size asks gamescope to composite the
+// capture at a smaller size on the GPU; both are optional on gamescope's side.
 const SPA_FORMAT_VIDEO_REQUESTED_SIZE: u32 = 0x70000;
 const SPA_FORMAT_VIDEO_GAMESCOPE_FOCUS_APPID: u32 = 0x70001;
 
 // Stable ABI value from spa/utils/type.h.
 const SPA_TYPE_OBJECT_FORMAT: u32 = 0x40003;
 
-const KEEPALIVE: Duration = Duration::from_secs(1);
-const STATS_EVERY: Duration = Duration::from_secs(5);
-const DISCOVERY_ONCE_LIMIT: Duration = Duration::from_secs(15);
+/// How often the loops look at the shared state.
+const POLL: Duration = Duration::from_millis(100);
+const RECONNECT: Duration = Duration::from_secs(2);
+const ONCE_LIMIT: Duration = Duration::from_secs(15);
 
-// The session timer fires at this fine fixed quantum; the tick body
-// paces processing and sending at the configured fps, so a runtime fps
-// change takes effect without re-arming the timer (§7). 4 ms is at most
-// the fastest allowed tick (1/240 s).
-const TICK_QUANTUM: Duration = Duration::from_millis(4);
-
-// Set by the signal handler, polled by the loops. A global is enough:
-// there is one process-wide shutdown, and an async-signal handler may
-// only touch an atomic safely anyway.
+// Set by the signal handler, which may only touch an atomic.
 static QUIT: AtomicBool = AtomicBool::new(false);
 
-// SIGUSR1 toggles manual capture pause (the Decky plugin's Stop/Start
-// capture buttons): while set, the main loop stays in the reconnect
-// wait, so the on_no_session behavior applies, and the capture stream
-// is torn down cleanly and re-established on resume.
-static PAUSED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_signal(_sig: libc::c_int) {
+extern "C" fn on_signal(_signal: libc::c_int) {
     QUIT.store(true, Ordering::SeqCst);
 }
 
-extern "C" fn on_sigusr1(_sig: libc::c_int) {
-    PAUSED.fetch_xor(true, Ordering::SeqCst);
-}
-
-/// Make Ctrl+C and SIGTERM flip a flag instead of killing us outright,
-/// and SIGUSR1 toggle the manual capture pause.
-///
-/// The loops poll it and quit the PipeWire main loop on the loop
-/// thread, so the stream disconnects through its destructor exactly as
-/// a normal `--once` exit does. This matters: gamescope renegotiates
-/// its capture size for us, and tearing that down by having the client
-/// vanish mid-frame crashes the compositor -- taking the running game,
-/// which gamescope hosts, down with it.
+/// Turn Ctrl+C and SIGTERM into a flag, so the stream is always closed by its
+/// destructor. gamescope renegotiates its capture size for us, and a client
+/// that vanishes mid-frame crashes the compositor, and the game with it.
 pub fn install_signal_handler() {
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGUSR1, on_sigusr1 as *const () as libc::sighandler_t);
     }
 }
 
 pub fn interrupted() -> bool {
     QUIT.load(Ordering::SeqCst)
-}
-
-pub fn paused() -> bool {
-    PAUSED.load(Ordering::SeqCst)
-}
-
-/// Set the manual pause explicitly instead of toggling: used at
-/// startup and on live reload when [capture] start_paused changes
-/// (D12). SIGUSR1 keeps toggling on top of whatever was set here.
-pub fn set_paused(v: bool) {
-    PAUSED.store(v, Ordering::SeqCst);
-}
-
-pub enum Reason {
-    OnceDone,
-    OnceFailed(String),
-    Stopped(String),
-    Interrupted,
-    Paused,
 }
 
 /// A setup failure that ends a capture session before it produces frames.
@@ -203,7 +158,8 @@ fn format_pod(sample_height: u32) -> Vec<u8> {
         .into_inner()
 }
 
-/// Wait until the capture node exists; return its global id.
+/// Wait until the capture node exists; return its global id, or None when
+/// `give_up` says so.
 ///
 /// Matches media.name against the configured node name (default
 /// "gamescope"), not node.name: NixOS wraps the binary, which turns
@@ -216,8 +172,8 @@ fn format_pod(sample_height: u32) -> Vec<u8> {
 fn discover(
     mainloop: &MainLoopRc,
     core: &pw::core::CoreRc,
-    once: bool,
     node_name: &str,
+    give_up: impl Fn() -> bool + 'static,
 ) -> Result<Option<u32>, CaptureError> {
     let node_name = node_name.to_string();
     let registry = Rc::new(
@@ -282,33 +238,17 @@ fn discover(
         })
         .register();
 
-    let started = Instant::now();
-    let announced = Rc::new(Cell::new(false));
     let timer = mainloop.loop_().add_timer({
         let ml = mainloop.clone();
         let found = found.clone();
-        let announced = announced.clone();
         move |_expirations| {
-            if QUIT.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) || found.get().is_some()
-            {
-                ml.quit();
-                return;
-            }
-            if !announced.get() {
-                tracing::info!("waiting for the gamescope node...");
-                announced.set(true);
-            }
-            if once && started.elapsed() >= DISCOVERY_ONCE_LIMIT {
+            if found.get().is_some() || give_up() {
                 ml.quit();
             }
         }
     });
-    // A short tick so Ctrl+C during discovery is noticed promptly.
     timer
-        .update_timer(
-            Some(Duration::from_millis(500)),
-            Some(Duration::from_millis(500)),
-        )
+        .update_timer(Some(POLL), Some(POLL))
         .into_result()
         .map_err(|source| CaptureError::Timer {
             op: "discovery",
@@ -319,31 +259,93 @@ fn discover(
     Ok(found.get())
 }
 
-struct State {
-    width: usize,
-    height: usize,
-    stride: usize,
-    frame: Vec<u8>,
-    fresh: bool,
-    smoothed: Option<Vec<[f32; 3]>>,
-    last_send: Instant,
-    stats_at: Instant,
-    frames: u64,
-    proc: Duration,
-    end: Option<Reason>,
-    next_due: Instant,
+/// What a session was opened for; it ends when one of these changes.
+#[derive(Clone, PartialEq)]
+struct Wanted {
+    sample_height: u32,
+    node_name: String,
 }
 
-/// One capture session. The config, the sender, and the last colors are
-/// shared with the caller so a live reload (§7) and the sender retry
-/// (§6.0) act on the values this session uses.
-pub fn run(
-    cfg: &Rc<RefCell<Config>>,
-    sender: &Rc<RefCell<Option<WledSender>>>,
-    last_colors: &Rc<RefCell<Option<Vec<[u8; 3]>>>>,
-    reloader: &Rc<RefCell<Reloader>>,
-    last_sender_try: &Rc<Cell<Instant>>,
-) -> Result<Reason, CaptureError> {
+fn wanted(app: &App) -> Option<Wanted> {
+    if app.quitting() {
+        return None;
+    }
+    let state = app.state();
+    state.capture_wanted().then(|| Wanted {
+        sample_height: state.config.capture.sample_height,
+        node_name: state.config.capture.node_name.clone(),
+    })
+}
+
+/// Capture whenever someone needs the image, until the daemon stops.
+pub fn run(app: &Arc<App>) {
+    while !app.quitting() {
+        let Some(wanted) = wanted(app) else {
+            app.state().capture = CaptureState::Off;
+            sleep(POLL);
+            continue;
+        };
+        app.state().capture = CaptureState::Waiting;
+        let result = session(app, &wanted, None);
+        // A new session must not start from the image of the previous one.
+        app.frame().frame = None;
+        {
+            let mut state = app.state();
+            state.capture = CaptureState::Waiting;
+            state.frames_per_second = 0.0;
+        }
+        let reason = match result {
+            Ok(None) => continue,
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        };
+        tracing::warn!("capture ended: {reason}");
+        let retry_at = Instant::now() + RECONNECT;
+        while Instant::now() < retry_at && !app.quitting() {
+            sleep(POLL);
+        }
+    }
+}
+
+/// Capture a single frame, for `--once`.
+pub fn once(app: &Arc<App>) -> Result<Frame, String> {
+    let wanted = {
+        let state = app.state();
+        Wanted {
+            sample_height: state.config.capture.sample_height,
+            node_name: state.config.capture.node_name.clone(),
+        }
+    };
+    let deadline = Instant::now() + ONCE_LIMIT;
+    match session(app, &wanted, Some(deadline)) {
+        Err(e) => Err(e.to_string()),
+        Ok(Some(reason)) => Err(reason),
+        Ok(None) => app
+            .frame()
+            .frame
+            .take()
+            .ok_or_else(|| "no image received; is gamescope running?".into()),
+    }
+}
+
+/// One capture session. Returns None when it is not wanted anymore, or why it
+/// stopped. With a deadline, it ends at the first frame or at the deadline.
+fn session(
+    app: &Arc<App>,
+    expected: &Wanted,
+    deadline: Option<Instant>,
+) -> Result<Option<String>, CaptureError> {
+    let finished = {
+        let app = app.clone();
+        let expected = expected.clone();
+        move || match deadline {
+            Some(deadline) => {
+                interrupted() || Instant::now() >= deadline || app.frame().frame.is_some()
+            },
+            None => wanted(&app).as_ref() != Some(&expected),
+        }
+    };
+
     let mainloop = MainLoopRc::new(None).map_err(|source| CaptureError::Pipewire {
         op: "main loop",
         source,
@@ -358,117 +360,113 @@ pub fn run(
             op: "connect",
             source,
         })?;
-
-    let (once, node_name) = {
-        let c = cfg.borrow();
-        (c.once, c.node_name.clone())
+    tracing::info!("waiting for gamescope");
+    let Some(node_id) = discover(&mainloop, &core, &expected.node_name, finished.clone())? else {
+        return Ok(None);
     };
-    let Some(node_id) = discover(&mainloop, &core, once, &node_name)? else {
-        if interrupted() {
-            return Ok(Reason::Interrupted);
-        }
-        if paused() {
-            return Ok(Reason::Paused);
-        }
-        return Ok(Reason::OnceFailed(
-            "no gamescope node after 15 s; is gamescope running?".into(),
-        ));
-    };
-    tracing::info!("found gamescope node, id {node_id}");
+    tracing::info!("capturing gamescope node {node_id}");
 
-    let stream = Rc::new(
-        StreamRc::new(
-            core.clone(),
-            "gamescope-led-sync",
-            properties! {
-                *pw::keys::MEDIA_TYPE => "Video",
-                *pw::keys::MEDIA_CATEGORY => "Capture",
-                *pw::keys::MEDIA_ROLE => "Screen",
-            },
-        )
-        .map_err(|source| CaptureError::Pipewire {
-            op: "stream",
-            source,
-        })?,
-    );
+    let stream = StreamRc::new(
+        core.clone(),
+        "gamescope-led-sync",
+        properties! {
+            *pw::keys::MEDIA_TYPE => "Video",
+            *pw::keys::MEDIA_CATEGORY => "Capture",
+            *pw::keys::MEDIA_ROLE => "Screen",
+        },
+    )
+    .map_err(|source| CaptureError::Pipewire {
+        op: "stream",
+        source,
+    })?;
 
-    let now = Instant::now();
-    let state = Rc::new(RefCell::new(State {
-        width: 0,
-        height: 0,
-        stride: 0,
-        frame: Vec::new(),
-        fresh: false,
-        smoothed: None,
-        last_send: now,
-        stats_at: now,
-        frames: 0,
-        proc: Duration::ZERO,
-        end: None,
-        next_due: now,
-    }));
-
-    let preview = cfg
-        .borrow()
-        .preview
-        .then(|| Rc::new(RefCell::new(Preview::new())));
+    let ended: Rc<RefCell<Option<String>>> = Rc::default();
+    let size = Rc::new(Cell::new((0, 0)));
+    let received = Rc::new(Cell::new(0u32));
 
     let _listener = stream
         .add_local_listener_with_user_data(())
         .state_changed({
-            let state = state.clone();
+            let ended = ended.clone();
             let ml = mainloop.clone();
-            move |_stream, _ud, _old, new| match new {
-                StreamState::Error(e) => {
-                    state.borrow_mut().end = Some(Reason::Stopped(format!("stream error: {e}")));
-                    ml.quit();
-                }
-                StreamState::Unconnected => {
-                    state.borrow_mut().end =
-                        Some(Reason::Stopped("stream disconnected (gamescope gone?)".into()));
-                    ml.quit();
-                }
-                _ => {}
+            move |_stream, _data, _old, new| {
+                let reason = match new {
+                    StreamState::Error(e) => format!("stream error: {e}"),
+                    StreamState::Unconnected => "gamescope went away".into(),
+                    _ => return,
+                };
+                *ended.borrow_mut() = Some(reason);
+                ml.quit();
             }
         })
         .param_changed({
-            let state = state.clone();
-            let sample_height = cfg.borrow().sample_height as usize;
-            move |_stream, _ud, id, param| {
-                if id != ParamType::Format.as_raw() {
+            let size = size.clone();
+            move |_stream, _data, id, param| {
+                let Some(param) = param.filter(|_| id == ParamType::Format.as_raw()) else {
                     return;
-                }
-                let Some(param) = param else { return };
+                };
                 let mut info = VideoInfoRaw::new();
-                if info.parse(param).is_err() {
-                    return;
-                }
-                let (w, h) = (info.size().width as usize, info.size().height as usize);
-                let mut st = state.borrow_mut();
-                if (w, h) != (st.width, st.height) {
-                    st.width = w;
-                    st.height = h;
-                    let step = (h / sample_height.max(1)).max(1);
-                    tracing::info!(
-                        "capture {}x{} {:?}, subsampling step {} -> {}x{}",
-                        w,
-                        h,
-                        info.format(),
-                        step,
-                        w.div_ceil(step),
-                        h.div_ceil(step),
-                    );
+                if info.parse(param).is_ok() {
+                    let new = (info.size().width as usize, info.size().height as usize);
+                    if size.replace(new) != new {
+                        tracing::info!("capture size {}x{}", new.0, new.1);
+                    }
                 }
             }
         })
-        // Buffers are drained by the timer below; the process callback
-        // only has to exist so the loop wakes on new frames.
-        .process(|_stream, _ud| {})
+        .process({
+            let app = app.clone();
+            let size = size.clone();
+            let received = received.clone();
+            move |stream, _data| {
+                // Keep only the newest of the queued buffers. Dropping one
+                // gives it back to gamescope.
+                let mut newest = None;
+                while let Some(buffer) = stream.dequeue_buffer() {
+                    newest = Some(buffer);
+                }
+                let Some(mut buffer) = newest else {
+                    return;
+                };
+                let Some(data) = buffer.datas_mut().first_mut() else {
+                    return;
+                };
+                let (width, height) = size.get();
+                let offset = data.chunk().offset() as usize;
+                let len = data.chunk().size() as usize;
+                let stride = data.chunk().stride();
+                let Some(bytes) = data.data() else {
+                    return;
+                };
+                let start = offset.min(bytes.len());
+                let end = start.saturating_add(len).min(bytes.len());
+                let mut slot = app.frame();
+                // Reuse the previous allocation.
+                let mut frame = slot.frame.take().unwrap_or_default();
+                frame.data.clear();
+                frame.data.extend_from_slice(&bytes[start..end]);
+                frame.width = width;
+                frame.height = height;
+                frame.stride = if stride > 0 {
+                    stride as usize
+                } else {
+                    width * 4
+                };
+                if frame.is_usable() {
+                    slot.frame = Some(frame);
+                    slot.number += 1;
+                    received.set(received.get() + 1);
+                }
+            }
+        })
         .register()
-        .map_err(|source| CaptureError::Pipewire { op: "stream listener", source })?;
+        .map_err(|source| CaptureError::Pipewire {
+            op: "stream listener",
+            source,
+        })?;
 
-    let pod_bytes = format_pod(cfg.borrow().sample_height);
-    let pod = Pod::from_bytes(&pod_bytes).ok_or(CaptureError::BuildPod)?;
+    let pod = format_pod(expected.sample_height);
+    let pod = Pod::from_bytes(&pod).ok_or(CaptureError::BuildPod)?;
     stream
         .connect(
             Direction::Input,
@@ -482,208 +480,28 @@ pub fn run(
         })?;
 
     let timer = mainloop.loop_().add_timer({
-        let stream = stream.clone();
-        let state = state.clone();
-        let sender = sender.clone();
-        let last_colors = last_colors.clone();
-        let preview = preview.clone();
+        let app = app.clone();
         let ml = mainloop.clone();
-        let cfg = cfg.clone();
-        let reloader = reloader.clone();
-        let last_sender_try = last_sender_try.clone();
+        let since = Cell::new(Instant::now());
         move |_expirations| {
-            if QUIT.load(Ordering::SeqCst) {
-                state.borrow_mut().end = Some(Reason::Interrupted);
+            if finished() {
                 ml.quit();
                 return;
             }
-            // Manual pause: end the session cleanly (the stream drops
-            // with `stream` when run() returns) and let the main loop's
-            // wait apply on_no_session until resumed.
-            if PAUSED.load(Ordering::SeqCst) {
-                state.borrow_mut().end = Some(Reason::Paused);
-                ml.quit();
-                return;
+            let has_frame = app.frame().frame.is_some();
+            let mut state = app.state();
+            if has_frame {
+                state.capture = CaptureState::Running;
             }
-
-            // Live reload (§7) and sender retry (§6.0), once per firing.
-            reload::reload_if_changed(&cfg, &sender, &reloader);
-            let c = cfg.borrow().clone();
-            reload::ensure_sender(&c, &sender, &last_sender_try);
-
-            let mut st = state.borrow_mut();
-            let st = &mut *st;
-
-            // Drain everything queued and keep only the newest frame.
-            // Dropping a buffer requeues it, so gamescope keeps
-            // producing at damage rate; only processing and sending run
-            // at --fps. Frames are small thanks to requested_size.
-            while let Some(mut buf) = stream.dequeue_buffer() {
-                let datas = buf.datas_mut();
-                let Some(d) = datas.get_mut(0) else {
-                    continue;
-                };
-                let size = d.chunk().size() as usize;
-                let offset = d.chunk().offset() as usize;
-                let stride = d.chunk().stride();
-                if let Some(bytes) = d.data() {
-                    // Valid data is [offset, offset + size), per the SPA
-                    // chunk contract; clamp to the mapped region.
-                    let start = offset.min(bytes.len());
-                    let end = offset.saturating_add(size).min(bytes.len());
-                    st.frame.clear();
-                    st.frame.extend_from_slice(&bytes[start..end.max(start)]);
-                    st.stride = if stride > 0 {
-                        stride as usize
-                    } else {
-                        st.width * 4
-                    };
-                    st.fresh = true;
-                }
-            }
-
-            let now = Instant::now();
-            // Processing and sending run at the configured fps; the
-            // pipewire timer fires at a finer fixed quantum, so a
-            // runtime fps change applies without re-arming it (§7).
-            if now < st.next_due {
-                return;
-            }
-            st.next_due = now + Duration::from_secs_f64(1.0 / c.fps.max(1.0));
-
-            let usable = st.fresh
-                && st.width > 0
-                && st.stride >= st.width * 4
-                && st.frame.len() >= st.stride * st.height;
-
-            if usable {
-                st.fresh = false;
-                let t0 = Instant::now();
-                let step = (st.height / (c.sample_height as usize).max(1)).max(1);
-                let (edges, colors_f, dump) = {
-                    let frame = Frame {
-                        data: &st.frame,
-                        width: st.width,
-                        height: st.height,
-                        stride: st.stride,
-                        step,
-                    };
-                    let edges = edge_means(&frame, c.band_frac, &c.layout);
-                    let colors_f = chain(&edges, &c.layout);
-                    let dump = (c.once && c.dump.is_some()).then(|| sampled_rgb(&frame));
-                    (edges, colors_f, dump)
-                };
-
-                let replace = c.smooth >= 1.0
-                    || st
-                        .smoothed
-                        .as_ref()
-                        .is_none_or(|v| v.len() != colors_f.len());
-                if replace {
-                    st.smoothed = Some(colors_f);
-                } else if let Some(prev) = &mut st.smoothed {
-                    for (p, n) in prev.iter_mut().zip(colors_f.iter()) {
-                        for k in 0..3 {
-                            p[k] += c.smooth * (n[k] - p[k]);
-                        }
-                    }
-                }
-                let graded = shape_colors(
-                    st.smoothed.as_ref().unwrap(),
-                    c.saturation,
-                    c.gamma,
-                    c.brightness,
-                );
-                // The DRGB packet is the graded chain with the circular
-                // offset applied, so WLED's segment sees the count LEDs
-                // starting at index 0.
-                let colors = apply_offset(&graded, &c.layout);
-                st.proc += t0.elapsed();
-
-                if let Some(s) = sender.borrow_mut().as_mut() {
-                    s.send(&colors);
-                    st.last_send = now;
-                }
-                *last_colors.borrow_mut() = Some(colors);
-                st.frames += 1;
-
-                if let Some(preview) = &preview {
-                    preview
-                        .borrow_mut()
-                        .draw(&edges, c.saturation, c.gamma, c.brightness);
-                }
-
-                if c.once {
-                    // The dump and the logged colors are graded with the
-                    // same knobs as the LED output, so a saved frame
-                    // previews what --saturation/--gamma/--brightness do.
-                    // At the defaults the grading is a no-op, i.e. the
-                    // raw capture.
-                    if let (Some(path), Some((rgb, sw, sh))) = (&c.dump, &dump) {
-                        let graded = grade_rgb8(rgb, c.saturation, c.gamma, c.brightness);
-                        match write_png(path, *sw, *sh, &graded) {
-                            Ok(()) => tracing::info!("wrote {path} ({sw}x{sh})"),
-                            Err(e) => tracing::warn!("writing {path} failed: {e}"),
-                        }
-                    }
-                    for (name, zones) in [
-                        ("top", &edges.top),
-                        ("right", &edges.right),
-                        ("bottom", &edges.bottom),
-                        ("left", &edges.left),
-                    ] {
-                        // An edge may have zero LEDs (a three-sided
-                        // strip), so it has no zones to report.
-                        let (Some(first), Some(last)) = (zones.first(), zones.last()) else {
-                            continue;
-                        };
-                        let f = grade_color(*first, c.saturation, c.gamma, c.brightness);
-                        let l = grade_color(*last, c.saturation, c.gamma, c.brightness);
-                        tracing::info!(
-                            "{}: first rgb({},{},{}) last rgb({},{},{}), {} zones",
-                            name,
-                            f[0],
-                            f[1],
-                            f[2],
-                            l[0],
-                            l[1],
-                            l[2],
-                            zones.len(),
-                        );
-                    }
-                    st.end = Some(Reason::OnceDone);
-                    ml.quit();
-                    return;
-                }
-            } else if now.duration_since(st.last_send) >= KEEPALIVE {
-                // Quiet stream: a static screen is normal (gamescope is
-                // damage-driven). Keep WLED in realtime mode so it does
-                // not fall back to its preset mid-game. Actual node
-                // death arrives via state_changed instead.
-                let colors = last_colors.borrow().clone();
-                if let (Some(s), Some(colors)) = (sender.borrow_mut().as_mut(), colors) {
-                    s.send(&colors);
-                    st.last_send = now;
-                }
-            }
-
-            if st.frames > 0 && now.duration_since(st.stats_at) >= STATS_EVERY {
-                let elapsed = now.duration_since(st.stats_at).as_secs_f64();
-                let sent = sender.borrow().as_ref().map_or(0, |s| s.sent);
-                tracing::info!(
-                    "{:.1} frames/s, {:.1} ms processing, {} packets sent",
-                    st.frames as f64 / elapsed,
-                    st.proc.as_secs_f64() * 1000.0 / st.frames as f64,
-                    sent,
-                );
-                st.stats_at = now;
-                st.frames = 0;
-                st.proc = Duration::ZERO;
+            let elapsed = since.get().elapsed().as_secs_f64();
+            if elapsed >= 1.0 {
+                state.frames_per_second = f64::from(received.take()) / elapsed;
+                since.set(Instant::now());
             }
         }
     });
     timer
-        .update_timer(Some(TICK_QUANTUM), Some(TICK_QUANTUM))
+        .update_timer(Some(POLL), Some(POLL))
         .into_result()
         .map_err(|source| CaptureError::Timer {
             op: "session",
@@ -691,7 +509,5 @@ pub fn run(
         })?;
 
     mainloop.run();
-
-    let end = state.borrow_mut().end.take();
-    Ok(end.unwrap_or(Reason::Stopped("main loop ended".into())))
+    Ok(ended.take())
 }

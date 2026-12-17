@@ -1,0 +1,329 @@
+//! The engine decides, at every tick, what the strip shows, and sends it
+//! (SPEC §3.3, §4.1, §5).
+
+use {
+    crate::{
+        app::{App, CaptureState, State},
+        color::{self, Correction, Rgb},
+        config::{Idle, Segment},
+        layout::{self, Cell, Frame},
+        output::Strip,
+    },
+    std::{
+        thread::sleep,
+        time::{Duration, Instant},
+    },
+};
+
+const RELOAD_EVERY: Duration = Duration::from_millis(500);
+
+/// Fixed colors of the identify mode, one per segment.
+const IDENTIFY: [[u8; 3]; 8] = [
+    [255, 40, 40],
+    [40, 110, 255],
+    [40, 220, 70],
+    [255, 190, 0],
+    [200, 50, 255],
+    [0, 210, 210],
+    [255, 110, 0],
+    [255, 70, 150],
+];
+
+pub fn identify_color(segment: usize) -> [u8; 3] {
+    IDENTIFY[segment % IDENTIFY.len()]
+}
+
+/// What to do with the strip after a tick.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    Show(Vec<[u8; 3]>),
+    Release,
+}
+
+#[derive(Default)]
+pub struct Engine {
+    /// Cells of the assigned LEDs, for the segments and the image shape below.
+    cells: Vec<(usize, Cell)>,
+    segments: Vec<Segment>,
+    size: (usize, usize),
+    frame_number: u64,
+    /// Mean of each cell in the newest frame.
+    target: Vec<Rgb>,
+    smoothed: Vec<Rgb>,
+    /// Last colors of the capture, for `keep-last`.
+    last: Option<Vec<[u8; 3]>>,
+}
+
+impl Engine {
+    /// `frame` is the newest image and its number, if the capture runs.
+    pub fn tick(&mut self, state: &mut State, frame: Option<(&Frame, u64)>) -> Action {
+        let fresh = frame.filter(|(_, number)| *number != self.frame_number);
+        let brightness = state.config.light.brightness as f32;
+
+        if let Some(calibration) = &mut state.calibration {
+            if let Some((frame, number)) = fresh {
+                calibration.measure(frame);
+                self.frame_number = number;
+                self.segments.clear(); // recompute the means afterwards
+            }
+            let rgb = color::to_u8(calibration.strip_color().map(|v| v * brightness));
+            return Action::Show(paint(&state.config.segments, |_, _| rgb));
+        }
+
+        let (segments, live) = match &state.draft {
+            Some(draft) => (&draft.segments, draft.live),
+            None => (&state.config.segments, true),
+        };
+        if !live {
+            return Action::Show(paint(segments, |segment, led| {
+                if led == 0 {
+                    [255; 3]
+                } else {
+                    identify_color(segment)
+                }
+            }));
+        }
+        if state.paused && state.draft.is_none() {
+            self.smoothed.clear();
+            return Action::Release;
+        }
+
+        let Some((frame, number)) = frame else {
+            self.smoothed.clear();
+            return match (state.config.capture.idle, &self.last) {
+                (Idle::KeepLast, Some(colors)) => Action::Show(colors.clone()),
+                (Idle::Black, Some(colors)) => Action::Show(vec![[0; 3]; colors.len()]),
+                _ => Action::Release,
+            };
+        };
+
+        let size = (frame.width, frame.height);
+        let moved = self.segments != *segments || self.size != size;
+        if moved {
+            self.segments = segments.clone();
+            self.size = size;
+            self.cells = segments
+                .iter()
+                .flat_map(|s| (s.first_led..).zip(layout::cells(s, frame.aspect())))
+                .collect();
+        }
+        if moved || number != self.frame_number {
+            self.frame_number = number;
+            let step = frame.height / state.config.capture.sample_height as usize;
+            self.target = self
+                .cells
+                .iter()
+                .map(|(_, cell)| frame.mean(cell, step))
+                .collect();
+        }
+        if moved || self.smoothed.len() != self.target.len() {
+            self.smoothed = self.target.clone();
+        }
+        let pace = 1.0 - state.config.light.smoothness as f32;
+        let mut colors = vec![[0; 3]; layout::strip_len(segments)];
+        let correction: &Correction = &state.config.correction;
+        for (((led, _), now), target) in self.cells.iter().zip(&mut self.smoothed).zip(&self.target)
+        {
+            for c in 0..3 {
+                now[c] += pace * (target[c] - now[c]);
+            }
+            colors[*led] = color::grade(*now, &state.config.light, correction);
+        }
+        self.last = Some(colors.clone());
+        Action::Show(colors)
+    }
+}
+
+/// One color per LED from its segment index and its rank in the segment.
+fn paint(segments: &[Segment], color: impl Fn(usize, usize) -> [u8; 3]) -> Vec<[u8; 3]> {
+    let mut colors = vec![[0; 3]; layout::strip_len(segments)];
+    for (i, s) in segments.iter().enumerate() {
+        for led in 0..s.leds {
+            colors[s.first_led + led] = color(i, led);
+        }
+    }
+    colors
+}
+
+/// Run until the daemon stops, then give the strip back to WLED.
+pub fn run(app: &App) {
+    let mut engine = Engine::default();
+    let mut strip = Strip::new(app.dry_run);
+    let mut reload_at = Instant::now();
+    while !app.quitting() {
+        let started = Instant::now();
+        let (action, wled, period) = {
+            // Same lock order everywhere: the state, then the frame.
+            let mut state = app.state();
+            if started >= reload_at {
+                state.reload();
+                state.expire(started);
+                reload_at = started + RELOAD_EVERY;
+            }
+            let slot = app.frame();
+            let frame = slot
+                .frame
+                .as_ref()
+                .filter(|_| state.capture == CaptureState::Running)
+                .map(|f| (f, slot.number));
+            let action = engine.tick(&mut state, frame);
+            state.colors = match &action {
+                Action::Show(colors) => colors.clone(),
+                Action::Release => Vec::new(),
+            };
+            state.sending = strip.is_active();
+            state.wled_error = strip.error.clone();
+            let period = Duration::from_secs_f64(1.0 / state.config.capture.fps);
+            (action, state.config.wled.clone(), period)
+        };
+        match action {
+            Action::Show(colors) => strip.show(&wled, &colors),
+            Action::Release => strip.release(),
+        }
+        sleep(period.saturating_sub(started.elapsed()));
+    }
+    strip.release();
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        crate::{
+            app::{Draft, tests::app},
+            calibration::Calibration,
+            config::tests::segment,
+        },
+    };
+
+    fn flat(level: u8) -> Frame {
+        Frame {
+            data: vec![level; 32 * 18 * 4],
+            width: 32,
+            height: 18,
+            stride: 128,
+        }
+    }
+
+    fn shown(action: Action) -> Vec<[u8; 3]> {
+        match action {
+            Action::Show(colors) => colors,
+            Action::Release => panic!("the strip was released"),
+        }
+    }
+
+    /// Two segments with a hole of one LED between them.
+    fn setup(tag: &str) -> (App, Engine) {
+        let (app, _) = app(tag, None);
+        {
+            let mut s = app.state();
+            s.config.segments = vec![segment("a", 0, 2), segment("b", 3, 2)];
+            s.config.light.smoothness = 0.5;
+        }
+        (app, Engine::default())
+    }
+
+    #[test]
+    fn unassigned_leds_are_black() {
+        let (app, mut engine) = setup("hole");
+        let colors = shown(engine.tick(&mut app.state(), Some((&flat(80), 1))));
+        assert_eq!(colors, [[80; 3], [80; 3], [0; 3], [80; 3], [80; 3]]);
+    }
+
+    #[test]
+    fn smoothing_converges_on_a_static_image() {
+        let (app, mut engine) = setup("static");
+        let mut s = app.state();
+        engine.tick(&mut s, Some((&flat(0), 1)));
+        let first = shown(engine.tick(&mut s, Some((&flat(200), 2))));
+        assert_eq!(first[0], [100; 3]);
+        let mut last = first;
+        for _ in 0..20 {
+            last = shown(engine.tick(&mut s, Some((&flat(200), 2))));
+        }
+        assert_eq!(last[0], [200; 3], "no new frame is needed to get there");
+    }
+
+    #[test]
+    fn settings_and_layout_apply_without_a_new_frame() {
+        let (app, mut engine) = setup("live");
+        let mut s = app.state();
+        let image = flat(200);
+        engine.tick(&mut s, Some((&image, 1)));
+        s.config.light.brightness = 0.5;
+        s.config.segments.push(segment("c", 5, 1));
+        let colors = shown(engine.tick(&mut s, Some((&image, 1))));
+        assert_eq!(colors.len(), 6);
+        assert_eq!(colors[5], [100; 3]);
+    }
+
+    #[test]
+    fn pause_releases_whatever_the_idle_behavior() {
+        let (app, mut engine) = setup("pause");
+        let mut s = app.state();
+        engine.tick(&mut s, Some((&flat(80), 1)));
+        s.paused = true;
+        for idle in [Idle::Preset, Idle::KeepLast, Idle::Black] {
+            s.config.capture.idle = idle;
+            assert_eq!(engine.tick(&mut s, None), Action::Release);
+        }
+    }
+
+    #[test]
+    fn idle_behavior_lasts_as_long_as_there_is_no_session() {
+        let (app, mut engine) = setup("idle");
+        let mut s = app.state();
+        s.config.capture.idle = Idle::KeepLast;
+        assert_eq!(
+            engine.tick(&mut s, None),
+            Action::Release,
+            "nothing to keep yet"
+        );
+        engine.tick(&mut s, Some((&flat(80), 1)));
+        for _ in 0..500 {
+            assert_eq!(shown(engine.tick(&mut s, None))[0], [80; 3]);
+        }
+        s.config.capture.idle = Idle::Black;
+        assert_eq!(shown(engine.tick(&mut s, None)), vec![[0; 3]; 5]);
+        s.config.capture.idle = Idle::Preset;
+        assert_eq!(engine.tick(&mut s, None), Action::Release);
+    }
+
+    #[test]
+    fn draft_shows_on_the_strip_even_when_paused() {
+        let (app, mut engine) = setup("draft");
+        let mut s = app.state();
+        s.paused = true;
+        s.draft = Some(Draft {
+            segments: vec![segment("x", 1, 3)],
+            live: false,
+            seen: Instant::now(),
+        });
+        let colors = shown(engine.tick(&mut s, None));
+        let color = identify_color(0);
+        assert_eq!(colors, [[0; 3], [255; 3], color, color]);
+        s.draft.as_mut().unwrap().live = true;
+        assert!(s.capture_wanted());
+        let colors = shown(engine.tick(&mut s, Some((&flat(80), 1))));
+        assert_eq!(colors, [[0; 3], [80; 3], [80; 3], [80; 3]]);
+    }
+
+    #[test]
+    fn calibration_lights_every_assigned_led_with_neutral_settings() {
+        let (app, mut engine) = setup("calibration");
+        let mut s = app.state();
+        s.config.light.saturation = 3.0;
+        s.config.light.gamma = 2.0;
+        s.config.light.brightness = 0.5;
+        let mut calibration = Calibration::new();
+        calibration.adjust([200, 100, 50]);
+        s.calibration = Some(calibration);
+        let colors = shown(engine.tick(&mut s, Some((&flat(250), 1))));
+        assert_eq!(colors[0], [100, 50, 25]);
+        assert_eq!(colors[2], [0; 3]);
+        assert!(s.calibration.as_ref().unwrap().steps[0].measured.is_some());
+        s.calibration = None;
+        let colors = shown(engine.tick(&mut s, Some((&flat(250), 1))));
+        assert_eq!(colors[0], [123; 3], "back to the capture at once");
+    }
+}
