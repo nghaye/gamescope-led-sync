@@ -22,6 +22,20 @@ pub struct Cell {
     pub y1: f64,
 }
 
+impl Cell {
+    /// The same cell when the screen is reduced by `x` on the left and right
+    /// and by `y` on the top and bottom.
+    pub fn inset(self, x: f64, y: f64) -> Cell {
+        let (width, height) = (1.0 - 2.0 * x, 1.0 - 2.0 * y);
+        Cell {
+            x0: x + self.x0 * width,
+            y0: y + self.y0 * height,
+            x1: x + self.x1 * width,
+            y1: y + self.y1 * height,
+        }
+    }
+}
+
 /// A BGRx image.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {

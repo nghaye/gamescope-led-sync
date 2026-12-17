@@ -377,6 +377,7 @@ fn status_json(state: &State) -> Value {
         "paused": state.paused,
         "capture": state.capture.name(),
         "fps": state.frames_per_second.round(),
+        "hdr": state.hdr,
         "sending": state.sending,
         "wled_error": state.wled_error,
     })
@@ -631,6 +632,8 @@ fn calibrate(app: &App, action: &str, body: &str) -> Outcome {
                 .map(|d| d.as_secs());
             config.light.saturation = 1.0;
             config.light.gamma = 1.0;
+            config.light.saturation_hdr = 1.0;
+            config.light.gamma_hdr = 1.0;
             state.save(config).map_err(bad_request)?;
             state.calibration = None;
             return Ok(Reply::json(state_json(&state)));
@@ -845,7 +848,9 @@ mod tests {
     fn calibration_from_start_to_save() {
         let c = client(
             "calibration",
-            &format!("[light]\nsaturation = 2.3\nbrightness = 0.75\n{ONE_SEGMENT}"),
+            &format!(
+                "[light]\nsaturation = 2.3\ngamma_hdr = 1.4\nbrightness = 0.75\n{ONE_SEGMENT}"
+            ),
         );
         assert_eq!(c.get("/api/calibration/color").1, "{\"color\":null}");
         assert_eq!(
@@ -872,6 +877,7 @@ mod tests {
         assert!(saved.correction.enabled);
         assert!(saved.correction.saved_at.is_some());
         assert_eq!(saved.light.saturation, 1.0);
+        assert_eq!(saved.light.gamma_hdr, 1.0);
         assert_eq!(saved.light.brightness, 0.75);
         assert!(c.app.state().calibration.is_none());
     }

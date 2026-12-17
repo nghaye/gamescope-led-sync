@@ -51,9 +51,12 @@ impl Correction {
 }
 
 /// Saturation, gamma, correction, brightness.
-pub fn grade(c: Rgb, light: &Light, correction: &Correction) -> [u8; 3] {
-    let saturation = light.saturation as f32;
-    let gamma = light.gamma as f32;
+pub fn grade(c: Rgb, light: &Light, hdr: bool, correction: &Correction) -> [u8; 3] {
+    let (saturation, gamma) = if hdr {
+        (light.saturation_hdr as f32, light.gamma_hdr as f32)
+    } else {
+        (light.saturation as f32, light.gamma as f32)
+    };
     let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let mut out = c.map(|v| {
         let v = (luma + (v - luma) * saturation).clamp(0.0, 255.0);
@@ -193,7 +196,7 @@ mod tests {
         let off = Correction::default();
         assert!(off.is_identity());
         for c in [[0.0, 0.0, 0.0], [12.0, 130.0, 255.0], [255.0; 3]] {
-            assert_eq!(grade(c, &light(), &off), to_u8(c));
+            assert_eq!(grade(c, &light(), false, &off), to_u8(c));
             assert_eq!(to_u8(off.apply(c)), to_u8(c));
         }
     }
@@ -205,7 +208,7 @@ mod tests {
         let with = |change: fn(&mut Light)| {
             let mut l = light();
             change(&mut l);
-            grade(c, &l, &off)
+            grade(c, &l, false, &off)
         };
         assert_eq!(with(|l| l.brightness = 0.5), [100, 50, 25]);
         let grey = with(|l| l.saturation = 0.0);
@@ -215,6 +218,11 @@ mod tests {
             with(|l| l.gamma = 2.0)[1] < 100,
             "above 1 darkens the midtones"
         );
+        let mut l = light();
+        (l.saturation_hdr, l.gamma_hdr) = (0.0, 2.0);
+        assert_eq!(grade(c, &l, false, &off), [200, 100, 50]);
+        let hdr = grade(c, &l, true, &off);
+        assert!(hdr[0] == hdr[2] && hdr[0] < 100, "{hdr:?}");
     }
 
     #[test]
@@ -225,9 +233,9 @@ mod tests {
         };
         let mut l = light();
         l.brightness = 0.5;
-        assert_eq!(grade([200.0; 3], &l, &correction), [100, 100, 100]);
+        assert_eq!(grade([200.0; 3], &l, false, &correction), [100, 100, 100]);
         correction.enabled = true;
-        assert_eq!(grade([200.0; 3], &l, &correction), [50, 100, 100]);
+        assert_eq!(grade([200.0; 3], &l, false, &correction), [50, 100, 100]);
     }
 
     fn samples(distort: impl Fn([f64; 3]) -> [f64; 3]) -> Vec<Sample> {

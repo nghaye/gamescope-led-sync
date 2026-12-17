@@ -47,6 +47,10 @@ _Avoid_: hidden, inactive
 An LED that belongs to no segment. It stays black.
 _Avoid_: extra LED, gap
 
+**Content**:
+The part of the captured image inside the black bars. Segments are placed on it.
+_Avoid_: active area, crop
+
 ### Editing
 
 **Draft**:
@@ -67,7 +71,7 @@ _Avoid_: sync, streaming
 
 **Light settings**:
 The adjustments made to taste: brightness, saturation, gamma, smoothness and
-diffusion.
+diffusion. Saturation and gamma have a second value for HDR content.
 _Avoid_: image settings, color calibration
 
 **Smoothness**:

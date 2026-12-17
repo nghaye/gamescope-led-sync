@@ -19,6 +19,8 @@ interface Light {
   brightness: number;
   saturation: number;
   gamma: number;
+  saturation_hdr: number;
+  gamma_hdr: number;
   smoothness: number;
   diffusion: number;
 }
@@ -32,7 +34,7 @@ interface State {
 
 interface Live {
   revision: number;
-  status: { paused: boolean; capture: string; fps: number; sending: boolean; wled_error: string | null };
+  status: { paused: boolean; capture: string; fps: number; hdr: boolean; sending: boolean; wled_error: string | null };
 }
 
 type Color = [number, number, number] | null;
@@ -53,10 +55,49 @@ const percent = (v: number) => `${Math.round(v * 100)} %`;
 const decimal = (v: number) => v.toFixed(2);
 const reach = (v: number) => (v ? `± ${v} LEDs` : "Off");
 
+/** `hdr`: only shown for that kind of content. Without a capture, it is SDR. */
 const SLIDERS = [
   { key: "brightness", label: "Brightness", max: 1, min: 0, step: 0.01, format: percent },
-  { key: "saturation", label: "Saturation", max: 3, min: 0, step: 0.05, format: decimal },
-  { key: "gamma", label: "Gamma", max: 2.5, min: 0.5, step: 0.05, format: decimal, hint: "Higher darkens the midtones" },
+  {
+    key: "saturation",
+    label: "Saturation",
+    max: 3,
+    min: 0,
+    step: 0.05,
+    format: decimal,
+    hint: "0 is grayscale, 1 is unchanged",
+    hdr: false,
+  },
+  {
+    key: "gamma",
+    label: "Gamma",
+    max: 2.5,
+    min: 0.5,
+    step: 0.05,
+    format: decimal,
+    hint: "Higher darkens the midtones",
+    hdr: false,
+  },
+  {
+    key: "saturation_hdr",
+    label: "Saturation (HDR)",
+    max: 3,
+    min: 0,
+    step: 0.05,
+    format: decimal,
+    hint: "0 is grayscale, 1 is unchanged",
+    hdr: true,
+  },
+  {
+    key: "gamma_hdr",
+    label: "Gamma (HDR)",
+    max: 2.5,
+    min: 0.5,
+    step: 0.05,
+    format: decimal,
+    hint: "Higher darkens the midtones",
+    hdr: true,
+  },
   {
     key: "smoothness",
     label: "Smoothness",
@@ -78,11 +119,11 @@ const SLIDERS = [
 ] as const;
 
 function describe(live: Live, state: State): string {
-  const { paused, capture, fps, wled_error } = live.status;
+  const { paused, capture, fps, hdr, wled_error } = live.status;
   if (wled_error) return wled_error;
   if (!state.config.wled.host) return "No controller yet: open the configuration page";
   if (paused) return "Paused";
-  return capture === "running" ? `Capturing, ${fps} fps` : "Waiting for a game session";
+  return capture === "running" ? `Capturing ${hdr ? "HDR" : "SDR"}, ${fps} fps` : "Waiting for a game session";
 }
 
 function Content() {
@@ -197,7 +238,7 @@ function Content() {
       </PanelSection>
 
       <PanelSection title="Light">
-        {SLIDERS.map(({ key, label, format, ...slider }) => (
+        {SLIDERS.filter((s) => !("hdr" in s) || s.hdr === live.status.hdr).map(({ key, label, format, ...slider }) => (
           <PanelSectionRow key={key}>
             <SliderField
               label={`${label}: ${format(state.config.light[key])}`}

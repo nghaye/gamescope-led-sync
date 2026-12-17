@@ -75,18 +75,26 @@ use the left edge like the LEDs of the TV: several segments can share an area.
 
 The **Light** tab applies every change at once, and the preview shows the
 captured image with the colors sent to the LEDs. The same sliders are in the
-Decky plugin.
+Decky plugin, which only shows the saturation and gamma of the current content,
+SDR or HDR.
 
-| Setting    | Effect                                                                              |
-| ---------- | ----------------------------------------------------------------------------------- |
-| Brightness | Dims the strip. It cannot go above the brightness set in WLED                       |
-| Saturation | 0 is grayscale, 1 leaves the colors unchanged                                       |
-| Gamma      | Higher darkens the midtones                                                         |
-| Smoothness | Blends colors over time: higher follows the screen more slowly                      |
-| Diffusion  | Blends neighboring LEDs: a small bright detail no longer stands out on a single LED |
+| Setting          | Effect                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| Brightness       | Dims the strip. It cannot go above the brightness set in WLED                       |
+| Saturation       | 0 is grayscale, 1 leaves the colors unchanged                                       |
+| Gamma            | Higher darkens the midtones                                                         |
+| Saturation (HDR) | Replaces the saturation while the game shows HDR content                            |
+| Gamma (HDR)      | Replaces the gamma while the game shows HDR content                                 |
+| Smoothness       | Blends colors over time: higher follows the screen more slowly                      |
+| Diffusion        | Blends neighboring LEDs: a small bright detail no longer stands out on a single LED |
+
+The status at the top of the page tells whether the content is SDR or HDR.
 
 Diffusion is off by default. It helps most when the strip is dense or close to
 the wall; 2 to 4 LEDs is a good start.
+
+Black bars, as in a cutscene or a 4:3 game, are left out after one second: the
+LEDs then follow the edges of the image instead of staying dark.
 
 ## Calibrate the colors
 

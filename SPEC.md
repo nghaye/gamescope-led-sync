@@ -13,10 +13,11 @@ User documentation: [README.md](./README.md).
 | Configuration page (`web/`) | Plain HTML, CSS and JavaScript embedded in the binary. No framework, no build step |
 | Plugin (`plugin/`) | Decky Loader extension: installs the daemon, shows status and quick controls, displays the calibration color on the TV |
 
-The daemon runs three kinds of threads around one shared state:
+The daemon runs four kinds of threads around one shared state:
 
 - **capture** (main thread) owns PipeWire and publishes the newest frame;
 - **engine** ticks at `capture.fps`, computes the colors and sends them;
+- **hdr** asks gamescope twice per second whether the content is HDR;
 - **http** workers answer the page and the plugin.
 
 The engine is independent of the capture, so the file reload, the keepalive and
@@ -92,6 +93,23 @@ A draft disappears when it is saved, closed, or when its page stops polling for
 | Identify (default) | One fixed color per segment, first LED white |
 | Live | The colors of the capture, which runs if it was paused |
 
+### 3.4 Black bars
+
+The cells are placed on the content, as if the screen stopped at the black bars.
+The preview of the layout ignores them, and so does the calibration.
+
+- Bars are black lines of the same size on two opposite sides, at most a quarter
+  of the screen each. Beyond that, the image is a fade or a logo on a black
+  screen, and nothing changes.
+- They are left out once they lasted one second, at the smallest size seen
+  meanwhile, so that a dark scene is not cropped at once.
+- They come back as soon as the image reaches into **both** bars. One intact bar
+  keeps the pair: subtitles are often written on the other one.
+
+Known limits: an overlay drawn on a bar from the start, such as a performance
+counter, prevents the detection. A scene whose opposite edges stay black is
+cropped like bars.
+
 ## 4. Color
 
 ### 4.1 Pipeline
@@ -110,6 +128,9 @@ Cell mean → smoothness → diffusion → saturation → gamma → correction �
   ends and disabled segments, without darkening the last LEDs. It only applies
   to the capture.
 - `gamma` is an exponent: above 1 darkens the midtones.
+- `saturation_hdr` and `gamma_hdr` replace `saturation` and `gamma` while the
+  content is HDR (section 6): gamescope converts it to SDR for the capture,
+  which changes its look.
 
 ### 4.2 Correction
 
@@ -130,7 +151,8 @@ leans orange without tinting the whites.
 4. The correction is fitted on the colors that were not skipped, at least six.
    A light pull toward the identity keeps it stable.
 5. The review compares the strip with and without the correction. Saving stores
-   it with the date, enables it, and leaves saturation and gamma at 1.
+   it with the date, enables it, and leaves saturation and gamma at 1, for SDR
+   and for HDR.
    Cancelling changes nothing.
 
 The procedure ends by itself when its page stops polling for 30 s, or when the
@@ -165,6 +187,10 @@ back to WLED, `keep-last` holds the last colors, `black` turns it off.
 - The capture node is found by `media.name`, not `node.name`, which some
   distributions change.
 - `requested_size` makes gamescope downscale on the GPU.
+- `GAMESCOPE_COLOR_APP_WANTS_HDR_FEEDBACK`, on the root window of gamescope's
+  first X server, is 1 while the focused game shows HDR content, whatever the
+  mode of the TV. It is absent until the first HDR content. The service has no
+  `DISPLAY`, so every X server of the machine is asked.
 - The stream must always be closed cleanly. A client that vanishes mid-frame can
   crash the compositor and the running game.
 
@@ -234,5 +260,5 @@ a GitHub release. Target: x86_64 Linux, glibc.
 
 ## 11. Out of scope
 
-Several WLED controllers, black bar detection, diagonal segments, TLS, HDR color
+Several WLED controllers, diagonal segments, TLS, HDR color
 science, distribution packages.

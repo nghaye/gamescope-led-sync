@@ -4,6 +4,7 @@
 use {
     crate::{
         app::{App, CaptureState, State},
+        bars::Bars,
         color::{self, Correction, Rgb},
         config::{Idle, Segment},
         layout::{self, Cell, Frame},
@@ -42,12 +43,15 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct Engine {
-    /// Cells of the enabled LEDs, for the segments and the image shape below.
+    /// Cells of the enabled LEDs, for the segments, image and bars below.
     cells: Vec<(usize, Cell)>,
     /// How many of these cells follow each other without interruption.
     runs: Vec<usize>,
     segments: Vec<Segment>,
     size: (usize, usize),
+    bars: Bars,
+    /// Their size on the sides and on the top and bottom, in pixels.
+    margins: (usize, usize),
     frame_number: u64,
     /// Mean of each cell in the newest frame.
     target: Vec<Rgb>,
@@ -118,10 +122,26 @@ impl Engine {
         };
 
         let size = (frame.width, frame.height);
+        let step = frame.height / state.config.capture.sample_height as usize;
+        let fresh = number != self.frame_number;
+        if self.size != size {
+            self.bars = Bars::default();
+        }
         let moved = self.segments != *segments || self.size != size;
-        if moved {
+        if fresh || moved {
+            self.bars.look(frame, step);
+        }
+        let margins = self
+            .bars
+            .track(frame, 1.0 / state.config.capture.fps as f32);
+        let cropped = self.margins != margins;
+        if moved || cropped {
             self.segments = segments.clone();
             self.size = size;
+            self.margins = margins;
+            let (width, height) = (size.0 as f64, size.1 as f64);
+            let (x, y) = (margins.0 as f64, margins.1 as f64);
+            let aspect = (width - 2.0 * x) / (height - 2.0 * y);
             let chains = layout::chains(segments);
             self.runs = chains
                 .iter()
@@ -130,12 +150,12 @@ impl Engine {
             self.cells = chains
                 .into_iter()
                 .flatten()
-                .flat_map(|s| (s.first_led..).zip(layout::cells(s, frame.aspect())))
+                .flat_map(|s| (s.first_led..).zip(layout::cells(s, aspect)))
+                .map(|(led, cell)| (led, cell.inset(x / width, y / height)))
                 .collect();
         }
-        if moved || number != self.frame_number {
+        if moved || cropped || fresh {
             self.frame_number = number;
-            let step = frame.height / state.config.capture.sample_height as usize;
             self.target = self
                 .cells
                 .iter()
@@ -159,7 +179,7 @@ impl Engine {
             let run = first..first + leds;
             let diffused = color::diffuse(&self.smoothed[run.clone()], light.diffusion as f32);
             for ((led, _), color) in self.cells[run].iter().zip(diffused) {
-                colors[*led] = color::grade(color, light, correction);
+                colors[*led] = color::grade(color, light, state.hdr, correction);
             }
             first += leds;
         }
@@ -312,6 +332,22 @@ mod tests {
         let colors = shown(engine.tick(&mut s, Some((&frame, 1))));
         assert_eq!(colors[..9], [[0; 3]; 9]);
         assert!(colors[9][0] > 0);
+    }
+
+    #[test]
+    fn black_bars_are_left_out() {
+        let (app, mut engine) = setup("bars");
+        let mut s = app.state();
+        let mut frame = flat(0);
+        frame.data[3 * 128..15 * 128].fill(200);
+        assert_eq!(shown(engine.tick(&mut s, Some((&frame, 1))))[0], [0; 3]);
+        // The image is static: the same frame, until the bars are certain.
+        let mut colors = Vec::new();
+        for _ in 0..60 {
+            colors = shown(engine.tick(&mut s, Some((&frame, 1))));
+        }
+        assert_eq!(colors[0], [200; 3]);
+        assert_eq!(engine.margins, (0, 3));
     }
 
     #[test]

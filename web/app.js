@@ -220,6 +220,16 @@ function lightPanel() {
       set("gamma"),
     ),
     slider(
+      "Saturation (HDR)",
+      { min: 0, max: 3, step: 0.05, value: light.saturation_hdr, format: decimal },
+      set("saturation_hdr"),
+    ),
+    slider(
+      "Gamma (HDR)",
+      { min: 0.5, max: 2.5, step: 0.05, value: light.gamma_hdr, format: decimal },
+      set("gamma_hdr"),
+    ),
+    slider(
       "Smoothness (higher reacts more slowly)",
       { min: 0, max: 0.95, step: 0.05, value: light.smoothness, format: percent },
       set("smoothness"),
@@ -557,7 +567,7 @@ function calibrationIntro() {
     h(
       "p.hint",
       {},
-      "Turn the room lights down and let the strip and the TV warm up for a few minutes. Saturation and gamma return to 1 when you save the result.",
+      "Turn the room lights down and let the strip and the TV warm up for a few minutes. Saturation and gamma, SDR and HDR, return to 1 when you save the result.",
     ),
     h("button.primary", { type: "button", onclick: act("start") }, "Start the calibration"),
     ...savedCorrection(),
@@ -875,10 +885,11 @@ function renderNotices() {
 }
 
 function renderStatus() {
-  const { paused, capture, fps, sending, wled_error } = live.status;
+  const { paused, capture, fps, hdr, sending, wled_error } = live.status;
   const parts = [];
   if (paused) parts.push("Capture paused");
-  else parts.push(capture === "running" ? `Capturing, ${fps} fps` : "Waiting for a game session");
+  else
+    parts.push(capture === "running" ? `Capturing ${hdr ? "HDR" : "SDR"}, ${fps} fps` : "Waiting for a game session");
   if (wled_error) parts.push(wled_error);
   else if (!state.config.wled.host) parts.push("no controller yet");
   else parts.push(sending ? "strip on" : "strip left to WLED");

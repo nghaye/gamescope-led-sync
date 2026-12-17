@@ -1,12 +1,14 @@
 //! Ambient LED lighting for gamescope sessions. See SPEC.md for the overview.
 
 mod app;
+mod bars;
 mod calibration;
 mod capture;
 mod cli;
 mod color;
 mod config;
 mod engine;
+mod hdr;
 mod http;
 mod layout;
 mod output;
@@ -52,6 +54,7 @@ fn main() -> ExitCode {
         }
     });
     http::spawn(&app);
+    hdr::spawn(&app);
     capture::run(&app);
     let interrupted = capture::interrupted();
     let _ = engine.join();
@@ -74,7 +77,14 @@ fn once(app: &Arc<App>, dump: Option<&str>) -> ExitCode {
     println!("image {}x{}", frame.width, frame.height);
     for segment in &config.segments {
         let cells = layout::cells(segment, frame.aspect());
-        let color = |cell| color::grade(frame.mean(cell, 1), &config.light, &config.correction);
+        let color = |cell| {
+            color::grade(
+                frame.mean(cell, 1),
+                &config.light,
+                false,
+                &config.correction,
+            )
+        };
         println!(
             "{}: first LED {:?}, last LED {:?}",
             segment.name,

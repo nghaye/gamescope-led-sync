@@ -66,6 +66,8 @@ pub struct State {
     pub paused: bool,
     pub capture: CaptureState,
     pub frames_per_second: f64,
+    /// Whether the captured content is HDR.
+    pub hdr: bool,
     pub draft: Option<Draft>,
     pub calibration: Option<Calibration>,
     /// Last colors computed for the strip.
@@ -126,6 +128,7 @@ impl App {
                 signature,
                 capture: CaptureState::Off,
                 frames_per_second: 0.0,
+                hdr: false,
                 draft: None,
                 calibration: None,
                 colors: Vec::new(),

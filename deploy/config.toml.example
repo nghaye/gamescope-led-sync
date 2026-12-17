@@ -11,6 +11,8 @@ timeout_s = 2            # 1-254: delay before WLED takes the strip back
 brightness = 1.0         # 0-1
 saturation = 1.0         # 0-4: 0 is grayscale, 1 is unchanged
 gamma = 1.0              # 0.2-4: above 1 darkens the midtones
+saturation_hdr = 1.0     # same as saturation, used while the content is HDR
+gamma_hdr = 1.0          # same as gamma, used while the content is HDR
 smoothness = 0.5         # 0-0.95: higher follows the screen more slowly
 diffusion = 0            # 0-10: LEDs over which a color spreads on each side
 
