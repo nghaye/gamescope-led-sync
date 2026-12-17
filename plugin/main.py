@@ -163,4 +163,7 @@ class Plugin:
             await asyncio.sleep(0.25 if color else 1)
 
     async def _uninstall(self):
-        await asyncio.to_thread(uninstall)
+        # Not in a thread: Decky has closed its socket to this process, and its
+        # reader then spins without giving an awaiting task its turn back. The
+        # process would hang until it is killed, five seconds later.
+        uninstall()

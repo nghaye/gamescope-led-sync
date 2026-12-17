@@ -14,6 +14,10 @@
 // Requires Node >= 22 (global fetch and WebSocket). Protocol: JSON messages
 // {"type":0,"route":...,"args":[...],"id":N} for calls, type 1 = reply,
 // type -1 = error, type 5 = server event.
+//
+// The loader keeps a single websocket: ours disconnects the Steam interface,
+// which takes it back five seconds later. An installation that is confirmed by
+// then goes on without us, so the caller has to check its result.
 
 const BASE = "http://127.0.0.1:1337";
 const [cmd, ...rest] = process.argv.slice(2);
@@ -38,8 +42,14 @@ async function main() {
     });
   };
 
+  let confirmed = false;
   const done = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("timed out waiting for the loader")), 60000);
+    ws.onclose = () => {
+      clearTimeout(timer);
+      if (confirmed) resolve();
+      else reject(new Error("Steam took the connection back before the loader answered"));
+    };
     ws.onmessage = async (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === 1 && pending.has(msg.id)) {
@@ -51,6 +61,7 @@ async function main() {
       } else if (msg.type === 5 && msg.event === "loader/add_plugin_install_prompt") {
         // install_plugin only queues the request; the actual install happens on confirm.
         const requestId = msg.args[2];
+        confirmed = true;
         try {
           await call("utilities/confirm_plugin_install", [requestId]);
         } catch (e) {
@@ -69,12 +80,12 @@ async function main() {
   if (cmd === "install") {
     const [zip, name] = rest;
     if (!zip || !name) throw new Error("usage: install <plugin.zip> <plugin display name>");
-    await call("utilities/install_plugin", [`file://${zip}`, name, "dev", "", 0]);
+    await Promise.race([call("utilities/install_plugin", [`file://${zip}`, name, "dev", "", 0]), done]);
   } else if (cmd === "uninstall") {
     const [name] = rest;
     if (!name) throw new Error("usage: uninstall <plugin display name>");
     // uninstall replies directly; no finish event to wait for
-    await call("utilities/uninstall_plugin", [name]);
+    await Promise.race([call("utilities/uninstall_plugin", [name]), done]);
   } else {
     throw new Error(`unknown command: ${cmd}`);
   }

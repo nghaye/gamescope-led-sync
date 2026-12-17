@@ -90,6 +90,13 @@ class Install(Base):
         self.assertEqual([p.name for p in main.CONFIG.parent.iterdir()], ["CONFIG"])
         self.assertIn("disable", self.verbs())
 
+    def test_uninstall_never_waits_for_the_event_loop(self):
+        self.ship(1)
+        main.install()
+        with self.assertRaises(StopIteration):
+            main.Plugin()._uninstall().send(None)
+        self.assertFalse(main.BINARY.exists())
+
 
 class Api(Base):
     def setUp(self):
