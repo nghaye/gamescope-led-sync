@@ -21,7 +21,7 @@ use {
         panic::{AssertUnwindSafe, catch_unwind},
         sync::Arc,
         thread,
-        time::{Duration, Instant},
+        time::{Duration, Instant, SystemTime},
     },
     tiny_http::{Header, Method, Request, Response, Server},
 };
@@ -31,16 +31,18 @@ const WORKERS: usize = 6;
 const MAX_BODY: u64 = 256 * 1024;
 const COOKIE: &str = "gls_session";
 const PREVIEW_ASPECT: f64 = 16.0 / 9.0;
+/// The image is sent uncompressed: 170 KB at this width.
+const PREVIEW_WIDTH: usize = 320;
 
 struct Reply {
     status: u16,
     content_type: &'static str,
-    body: String,
+    body: Vec<u8>,
     cookie: Option<String>,
 }
 
 impl Reply {
-    fn new(status: u16, content_type: &'static str, body: impl Into<String>) -> Reply {
+    fn new(status: u16, content_type: &'static str, body: impl Into<Vec<u8>>) -> Reply {
         Reply {
             status,
             content_type,
@@ -107,7 +109,7 @@ fn respond(reply: Reply) -> Response<std::io::Cursor<Vec<u8>>> {
     let header = |name: &str, value: &str| {
         Header::from_bytes(name, value).expect("header values are plain ASCII")
     };
-    let mut response = Response::from_string(reply.body)
+    let mut response = Response::from_data(reply.body)
         .with_status_code(reply.status)
         .with_header(header("Content-Type", reply.content_type))
         .with_header(header("Cache-Control", "no-store"))
@@ -320,6 +322,7 @@ fn cells_json(segments: &[Segment]) -> Value {
                 "name": s.name,
                 "first_led": s.first_led,
                 "leds": s.leds,
+                "direction": s.direction,
                 "color": identify_color(i),
                 "cells": cells,
             })
@@ -361,7 +364,8 @@ fn state_json(state: &State) -> Value {
         "config": config,
         "config_error": state.config_error,
         "has_password": has_password,
-        "calibrated": !state.config.correction.is_identity(),
+        "calibrated": state.config.correction.saved_at.is_some()
+            || !state.config.correction.is_identity(),
         "cells": cells_json(&state.config.segments),
         "status": status_json(state),
     })
@@ -399,13 +403,24 @@ fn get(app: &App, path: &str, query: &str) -> Outcome {
                 .iter()
                 .map(|v| format!("{v:02x}"))
                 .collect();
+            // Lets the page ask only for images it does not have yet.
+            let image = {
+                let slot = app.frame();
+                slot.frame.as_ref().map(|_| slot.number)
+            };
             Ok(Reply::json(json!({
                 "colors": colors,
+                "image": image,
                 "revision": state.revision,
                 "status": status_json(&state),
                 "draft": state.draft.is_some(),
                 "calibration": state.calibration.as_ref().map(calibration_json),
             })))
+        },
+        "/api/image" => {
+            let image = app.frame().frame.as_ref().map(|f| f.bmp(PREVIEW_WIDTH));
+            let image = image.ok_or_else(|| Reply::error(404, "nothing is being captured"))?;
+            Ok(Reply::new(200, "image/bmp", image))
         },
         "/api/calibration/color" => {
             let color = app.state().calibration.as_ref().map(|c| c.screen_color());
@@ -583,6 +598,10 @@ fn calibrate(app: &App, action: &str, body: &str) -> Outcome {
             state.reload();
             let mut config = state.config.clone();
             config.correction = review.correction;
+            config.correction.saved_at = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs());
             config.light.saturation = 1.0;
             config.light.gamma = 1.0;
             state.save(config).map_err(bad_request)?;
@@ -810,6 +829,7 @@ mod tests {
         assert_eq!(status, 200);
         let saved = Config::load(&c.path).unwrap();
         assert!(saved.correction.enabled);
+        assert!(saved.correction.saved_at.is_some());
         assert_eq!(saved.light.saturation, 1.0);
         assert_eq!(saved.light.brightness, 0.75);
         assert!(c.app.state().calibration.is_none());
@@ -836,6 +856,29 @@ mod tests {
         assert_eq!(status, 200, "{reply}");
         assert_eq!(reply["main_segment_only"], true);
         assert_eq!(c.post("/api/wled/test", json!({ "host": "a/b?c" })).0, 400);
+    }
+
+    #[test]
+    fn the_captured_image_is_served_while_there_is_one() {
+        let c = client("image", "");
+        let live = |c: &Client| serde_json::from_str::<Value>(&c.get("/api/live").1).unwrap();
+        assert!(live(&c)["image"].is_null());
+        assert_eq!(c.get("/api/image").0, 404);
+        *c.app.frame() = crate::app::FrameSlot {
+            frame: Some(layout::Frame {
+                data: vec![0; 640 * 360 * 4],
+                width: 640,
+                height: 360,
+                stride: 640 * 4,
+            }),
+            number: 7,
+        };
+        assert_eq!(live(&c)["image"], 7);
+        let url = format!("{}/api/image?7", c.base);
+        let mut r = c.agent.get(url).call().unwrap();
+        assert_eq!(r.headers()["content-type"], "image/bmp");
+        let image = r.body_mut().read_to_vec().unwrap();
+        assert_eq!(image.len(), 54 + 320 * 180 * 3);
     }
 
     #[test]

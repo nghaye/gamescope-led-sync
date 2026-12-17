@@ -382,6 +382,13 @@ aside {
   cursor: pointer;
 }
 
+/* The LEDs are around the TV, which the canvas draws itself. */
+#screen.around {
+  background: none;
+  border-color: transparent;
+  cursor: default;
+}
+
 #glow {
   position: absolute;
   z-index: -1;
@@ -399,6 +406,7 @@ aside {
   padding: 20px;
   text-align: center;
   color: var(--muted);
+  pointer-events: none;
 }
 
 #strip {
@@ -573,6 +581,33 @@ details[open] summary {
 
 .palette .todo {
   opacity: 0.35;
+}
+
+table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+caption {
+  caption-side: bottom;
+  padding-top: 8px;
+  text-align: left;
+}
+
+th,
+td {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+
+th {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+th:first-child {
+  text-align: left;
 }
 
 @media (max-width: 860px) {

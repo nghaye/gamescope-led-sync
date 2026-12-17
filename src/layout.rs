@@ -156,6 +156,35 @@ impl Frame {
         ]
     }
 
+    /// The image as a BMP file, reduced to at most `max_width` by dropping
+    /// pixels. Browsers read it, and it costs a game nothing but a copy.
+    pub fn bmp(&self, max_width: usize) -> Vec<u8> {
+        const HEADER: usize = 54;
+        let width = self.width.min(max_width);
+        let height = (self.height * width / self.width).max(1);
+        let row = (width * 3).next_multiple_of(4);
+        let size = HEADER + row * height;
+
+        let mut out = Vec::with_capacity(size);
+        out.extend(b"BM");
+        // File size, reserved, pixel offset, then the 40-byte info header: its
+        // size, the dimensions, 1 plane of 24 bits, no compression.
+        for v in [size, 0, HEADER, 40, width, height, 1 | 24 << 16] {
+            out.extend((v as u32).to_le_bytes());
+        }
+        out.resize(HEADER, 0);
+        // From the bottom row to the top one, in BGR like the capture.
+        for y in (0..height).rev() {
+            let line = y * self.height / height * self.stride;
+            for x in 0..width {
+                let i = line + x * self.width / width * 4;
+                out.extend_from_slice(&self.data[i..i + 3]);
+            }
+            out.resize(HEADER + row * (height - y), 0);
+        }
+        out
+    }
+
     /// Visit the pixels of a cell, one out of `step` in each direction, and
     /// always at least one.
     pub fn visit(&self, cell: &Cell, step: usize, mut f: impl FnMut(Rgb)) {
@@ -190,6 +219,29 @@ mod tests {
     use {super::*, crate::config::tests::segment};
 
     const WIDE: f64 = 16.0 / 9.0;
+
+    #[test]
+    fn bmp_skips_the_padding_and_shrinks() {
+        // 3x2 pixels numbered 0 to 5 in blue, rows padded to 16 bytes.
+        let mut frame = Frame {
+            data: vec![99; 32],
+            width: 3,
+            height: 2,
+            stride: 16,
+        };
+        for i in 0..6 {
+            let at = i / 3 * 16 + i % 3 * 4;
+            frame.data[at..at + 3].copy_from_slice(&[i as u8, 10, 20]);
+        }
+        let bmp = frame.bmp(100);
+        assert_eq!(bmp.len(), 54 + 2 * 12);
+        assert_eq!(bmp[..6], [b'B', b'M', 78, 0, 0, 0]);
+        assert_eq!(bmp[18..30], [3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0]);
+        // Bottom row first, each padded to 12 bytes.
+        assert_eq!(bmp[54..66], [3, 10, 20, 4, 10, 20, 5, 10, 20, 0, 0, 0]);
+        assert_eq!(bmp[66..69], [0, 10, 20]);
+        assert_eq!(frame.bmp(1)[54..], [0, 10, 20, 0]);
+    }
 
     fn placed(start: [f64; 2], direction: Direction, leds: usize) -> Segment {
         Segment {

@@ -169,6 +169,7 @@ function adopt(next) {
   if (!dirty) {
     segments = structuredClone(state.config.segment);
     cells = state.cells;
+    drawn = null;
     selected = Math.min(selected, Math.max(0, segments.length - 1));
   }
 }
@@ -273,7 +274,7 @@ const pushDraft = throttled(async () => {
     if (e.status !== 400) throw e;
     layoutError = e.message; // the strip keeps the last valid draft
   }
-  drawn = "";
+  drawn = null;
   renderLayoutError();
 }, 60);
 
@@ -403,7 +404,7 @@ const identifyColor = (i) => cells[i]?.color ?? [120, 120, 120];
 
 function select(i) {
   selected = i;
-  drawn = "";
+  drawn = null;
   render();
 }
 
@@ -457,7 +458,7 @@ async function saveLayout() {
     dirty = false;
     adopt(await api("config", { segment: segments }));
     $("savebar").hidden = true;
-    drawn = "";
+    drawn = null;
     if (tab() === "layout") pushDraft();
     render();
   } catch (e) {
@@ -473,7 +474,7 @@ function discardLayout() {
   $("savebar").hidden = true;
   if (tab() === "layout") pushDraft();
   else closeDraft();
-  drawn = "";
+  drawn = null;
   render();
 }
 
@@ -511,8 +512,49 @@ function calibrationIntro() {
       "Turn the room lights down and let the strip and the TV warm up for a few minutes. Saturation and gamma return to 1 when you save the result.",
     ),
     h("button.primary", { type: "button", onclick: act("start") }, "Start the calibration"),
-    state.calibrated &&
-      toggle("Use the correction", state.config.correction.enabled, (on) => patch("correction", "enabled", on)),
+    ...savedCorrection(),
+  ];
+}
+
+function savedCorrection() {
+  if (!state.calibrated) return [h("h2", {}, "Saved calibration"), h("p.hint", {}, "No calibration saved yet.")];
+  const { enabled, saved_at, matrix, gamma } = state.config.correction;
+  const date = saved_at && new Date(saved_at * 1000).toLocaleString([], { dateStyle: "long", timeStyle: "short" });
+  const head = (scope, text) => h("th", { scope }, text);
+  return [
+    h("h2", {}, "Saved calibration"),
+    h("p", {}, date ? `Saved on ${date}.` : "Saved on an unknown date, by a version that did not record it."),
+    toggle("Use the correction", enabled, (on) => patch("correction", "enabled", on)),
+    h(
+      "table",
+      {},
+      h(
+        "caption.hint",
+        {},
+        "Each row is a color of the strip: how much it takes from the red, green and blue of the screen, then its gamma. Without correction, the diagonal and the gammas are 1 and the rest is 0.",
+      ),
+      h(
+        "thead",
+        {},
+        h(
+          "tr",
+          {},
+          ["Strip", "Red", "Green", "Blue", "Gamma"].map((text) => head("col", text)),
+        ),
+      ),
+      h(
+        "tbody",
+        {},
+        ["Red", "Green", "Blue"].map((name, i) =>
+          h(
+            "tr",
+            {},
+            head("row", name),
+            [...matrix[i], gamma[i]].map((v) => h("td", {}, v.toFixed(3))),
+          ),
+        ),
+      ),
+    ),
   ];
 }
 
@@ -726,6 +768,7 @@ function render() {
     if (a.hash === `#${current}`) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
+  $("screen").classList.toggle("around", current === "light");
   $("app").classList.toggle("calibrating", current === "calibration" && live.calibration != null);
   const panel = $("panel");
   panel.className = "stack";
@@ -799,7 +842,38 @@ function renderStatus() {
 // ---------------------------------------------------------------- preview
 
 const color = (led) => (led * 6 < live.colors.length ? `#${live.colors.slice(led * 6, led * 6 + 6)}` : "#1c1c1c");
-let drawn = "";
+let drawn = null; // the colors on the canvas, null to draw again
+let image = null; // what the capture sees, on the Light tab only
+let imageNumber = null;
+let imageLoading = false;
+
+/** Fetch the captured image if it changed and someone is looking at it. */
+async function refreshImage() {
+  if (tab() !== "light" || document.hidden || imageLoading || live.image === imageNumber) return;
+  const number = live.image;
+  let next = null;
+  if (number !== null) {
+    imageLoading = true;
+    next = new Image();
+    next.src = `api/image?${number}`;
+    // The capture may stop in between: the next poll tells.
+    const loaded = await next.decode().then(
+      () => true,
+      () => false,
+    );
+    imageLoading = false;
+    if (!loaded) return;
+  }
+  image = next;
+  imageNumber = number;
+  drawn = null;
+}
+
+function emptyText() {
+  if (!cells.length) return "No LED segments yet. Add them in Layout.";
+  if (tab() !== "light" || image) return "";
+  return { off: "The capture is paused.", waiting: "Waiting for a game session." }[live.status.capture] ?? "";
+}
 
 function fit(canvas) {
   const scale = window.devicePixelRatio || 1;
@@ -808,7 +882,7 @@ function fit(canvas) {
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
-    drawn = "";
+    drawn = null;
   }
   return [width, height, scale];
 }
@@ -820,22 +894,82 @@ function drawingOrder() {
   return [...order.filter((i) => i !== selected), selected];
 }
 
+/** The edge of the TV a segment runs along. */
+function edge({ direction, cells: [[x, y, w, h]] }) {
+  if (direction === "left" || direction === "right") return y + h / 2 < 0.5 ? "bottom" : "top";
+  return x + w / 2 < 0.5 ? "left" : "right";
+}
+
+/**
+ * Where everything goes on the canvas, as [x, y, width, height] shares of it
+ * from the top left: the TV, and the cells of each segment. They are inside the
+ * TV, where they read the image, or around it on the Light tab. There, segments
+ * that share a part of an edge are stacked outwards, in the order of the layout.
+ */
+function place() {
+  if (tab() !== "light") {
+    return { tv: [0, 0, 1, 1], leds: cells.map((s) => s.cells.map(([x, y, w, h]) => [x, 1 - y - h, w, h])) };
+  }
+  const taken = { top: [], bottom: [], left: [], right: [] };
+  const lanes = cells.map((segment) => {
+    const side = edge(segment);
+    const [x0, y0, x1, y1] = bounds(segment.cells);
+    const [from, to] = side === "top" || side === "bottom" ? [x0, x1] : [y0, y1];
+    const free = (lane) => lane.every(([a, b]) => to <= a + 1e-6 || from >= b - 1e-6);
+    let lane = taken[side].findIndex(free);
+    if (lane < 0) lane = taken[side].push([]) - 1;
+    taken[side][lane].push([from, to]);
+    return [side, lane];
+  });
+
+  const { clientWidth: width, clientHeight: height } = $("screen");
+  const pitch = Math.max(8, width * 0.024);
+  const thick = pitch * 0.75;
+  const margin = pitch * Math.max(1, ...Object.values(taken).map((t) => t.length));
+  const aspect = image ? image.naturalWidth / image.naturalHeight : 16 / 9;
+  const w = Math.min(width - 2 * margin, (height - 2 * margin) * aspect);
+  const h = w / aspect;
+  const left = (width - w) / 2;
+  const top = (height - h) / 2;
+  const share = ([x, y, rw, rh]) => [x / width, y / height, rw / width, rh / height];
+  const leds = cells.map((segment, i) => {
+    const [side, lane] = lanes[i];
+    const near = pitch * (lane + 1) - thick; // gap between the TV and the LEDs
+    return segment.cells.map(([cx, cy, cw, ch]) => {
+      const x = left + cx * w;
+      const y = top + (1 - cy - ch) * h;
+      if (side === "top") return share([x, top - near - thick, cw * w, thick]);
+      if (side === "bottom") return share([x, top + h + near, cw * w, thick]);
+      if (side === "left") return share([left - near - thick, y, thick, ch * h]);
+      return share([left + w + near, y, thick, ch * h]);
+    });
+  });
+  return { tv: share([left, top, w, h]), leds };
+}
+
 function draw() {
   const [w, h, scale] = fit($("screen"));
   const [sw, sh] = fit($("strip"));
+  const empty = emptyText();
+  $("empty").hidden = !empty;
+  if ($("empty").textContent !== empty) $("empty").textContent = empty;
   if (drawn === live.colors) return;
   drawn = live.colors;
-  $("empty").hidden = cells.length > 0;
 
   const ctx = $("screen").getContext("2d");
   ctx.clearRect(0, 0, w, h);
+  const { tv, leds } = place();
+  const tvRect = [tv[0] * w, tv[1] * h, tv[2] * w, tv[3] * h];
+  ctx.fillStyle = "#080808";
+  ctx.fillRect(...tvRect);
+  if (tab() === "light" && image) ctx.drawImage(image, ...tvRect);
   const glow = $("glow").getContext("2d");
   glow.clearRect(0, 0, 160, 90);
   for (const i of drawingOrder()) {
     const segment = cells[i];
-    for (const [n, [x, y, cw, ch]] of segment.cells.entries()) {
+    for (const [n, [x, y, cw, ch]] of leds[i].entries()) {
       const fill = color(segment.first_led + n);
-      const rect = [x * w, (1 - y - ch) * h, cw * w, ch * h];
+      const rect = [x * w, y * h, cw * w, ch * h];
       ctx.fillStyle = fill;
       ctx.fillRect(...rect);
       if (cw * w > 4 * scale && ch * h > 4 * scale) {
@@ -844,15 +978,15 @@ function draw() {
         ctx.strokeRect(...rect);
       }
       glow.fillStyle = fill;
-      glow.fillRect(x * 160, (1 - y - ch) * 90, cw * 160, ch * 90);
+      glow.fillRect(x * 160, y * 90, cw * 160, ch * 90);
     }
   }
   if (tab() === "layout" && cells[selected]) {
-    const [x0, y0, x1, y1] = bounds(cells[selected]);
+    const [x0, y0, x1, y1] = bounds(leds[selected]);
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = 2 * scale;
     ctx.setLineDash([6 * scale, 4 * scale]);
-    ctx.strokeRect(x0 * w + scale, (1 - y1) * h + scale, (x1 - x0) * w - 2 * scale, (y1 - y0) * h - 2 * scale);
+    ctx.strokeRect(x0 * w + scale, y0 * h + scale, (x1 - x0) * w - 2 * scale, (y1 - y0) * h - 2 * scale);
     ctx.setLineDash([]);
   }
 
@@ -872,9 +1006,9 @@ function draw() {
 
 const stripLength = () => Math.max(1, controller?.leds ?? 0, ...cells.map((s) => s.first_led + s.leds));
 
-function bounds(segment) {
-  const xs = segment.cells.flatMap(([x, , w]) => [x, x + w]);
-  const ys = segment.cells.flatMap(([, y, , h]) => [y, y + h]);
+function bounds(rects) {
+  const xs = rects.flatMap(([x, , w]) => [x, x + w]);
+  const ys = rects.flatMap(([, y, , h]) => [y, y + h]);
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
@@ -882,18 +1016,19 @@ function bounds(segment) {
 function segmentsAt(event) {
   const box = event.target.getBoundingClientRect();
   const x = (event.clientX - box.left) / box.width;
-  const y = 1 - (event.clientY - box.top) / box.height;
+  const y = (event.clientY - box.top) / box.height;
+  const { leds } = place();
   const hit =
     event.target.id === "strip"
       ? (s) => {
           const led = Math.floor(x * stripLength());
           return led >= s.first_led && led < s.first_led + s.leds;
         }
-      : (s) => {
-          const [x0, y0, x1, y1] = bounds(s);
+      : (_, i) => {
+          const [x0, y0, x1, y1] = bounds(leds[i]);
           return x >= x0 && x <= x1 && y >= y0 && y <= y1;
         };
-  return cells.flatMap((s, i) => (hit(s) ? [i] : []));
+  return cells.flatMap((s, i) => (hit(s, i) ? [i] : []));
 }
 
 function setupPreview() {
@@ -931,7 +1066,7 @@ function tabChanged() {
   if (now === "layout" && wasTab !== "layout") pushDraft();
   if (wasTab === "layout" && now !== "layout" && !dirty) closeDraft();
   wasTab = now;
-  drawn = "";
+  drawn = null;
   render();
 }
 
@@ -956,6 +1091,7 @@ async function poll() {
     if (c && $("measured")) $("measured").textContent = measuredText(c);
     if (error === OFFLINE) showError("");
     renderStatus();
+    refreshImage(); // not awaited: the colors do not wait for the image
     draw();
   } catch (e) {
     if (e.status === 401) return;

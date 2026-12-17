@@ -71,6 +71,10 @@ The page sends every valid change as a draft. The daemon holds one draft in
 memory and shows it on the strip, even if the capture is paused. The daemon
 computes the cells of the preview, so the page cannot disagree with it.
 
+On the Light tab, the preview shows the captured image with the LEDs around the
+TV. Segments that share a part of an edge are stacked outwards, in the order of
+the layout. The image is only fetched when it changed and the tab is visible.
+
 A draft disappears when it is saved, closed, or when its page stops polling for
 10 s.
 
@@ -110,8 +114,8 @@ leans orange without tinting the whites.
 4. The correction is fitted on the colors that were not skipped, at least six.
    A light pull toward the identity keeps it stable.
 5. The review compares the strip with and without the correction. Saving stores
-   it, enables it, and leaves saturation and gamma at 1. Cancelling changes
-   nothing.
+   it with the date, enables it, and leaves saturation and gamma at 1.
+   Cancelling changes nothing.
 
 The procedure ends by itself when its page stops polling for 30 s, or when the
 TV screen is dismissed with B.
@@ -156,6 +160,7 @@ Port `web.port`, 8787 by default, on every interface. JSON only.
 | ----- | ------- |
 | `GET /api/state` | Everything but the colors |
 | `GET /api/live` | Colors on the strip and status, polled ten times per second. `?editor` and `?calibration` keep the draft and the procedure alive |
+| `GET /api/image` | The captured image, at most 320 px wide. `image` in `/api/live` changes with it |
 | `POST /api/config` | Merges a partial config, validates it and saves it |
 | `POST /api/capture` | `{paused}`, not persisted |
 | `POST /api/draft`, `/api/draft/close` | Section 3.3 |

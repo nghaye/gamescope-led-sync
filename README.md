@@ -87,7 +87,8 @@ from the page or the plugin removes comments.
 
 **Forgotten password:** delete the `password_hash` line. The machine itself
 never needs the password. The page uses plain HTTP, so use a password you don't
-use elsewhere.
+use elsewhere. Without a password, anyone on your network can open the page and
+see the captured image.
 
 ## Troubleshooting
 

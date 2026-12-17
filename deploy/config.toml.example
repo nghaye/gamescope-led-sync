@@ -26,6 +26,7 @@ port = 8787              # configuration page; restart the daemon to apply
 
 [correction]             # result of the calibration
 enabled = false
+# saved_at = 1797508800  # date of the calibration, in seconds since 1970
 matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 gamma = [1.0, 1.0, 1.0]
 

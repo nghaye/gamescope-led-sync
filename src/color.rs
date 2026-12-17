@@ -14,6 +14,9 @@ pub type Rgb = [f32; 3];
 #[serde(deny_unknown_fields, default)]
 pub struct Correction {
     pub enabled: bool,
+    /// When the calibration was saved, in seconds since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<u64>,
     pub matrix: [[f64; 3]; 3],
     pub gamma: [f64; 3],
 }
@@ -24,6 +27,7 @@ impl Default for Correction {
     fn default() -> Self {
         Correction {
             enabled: false,
+            saved_at: None,
             matrix: IDENTITY,
             gamma: [1.0; 3],
         }
@@ -227,6 +231,7 @@ mod tests {
     fn fit_recovers_a_mix_and_a_curve() {
         let truth = Correction {
             enabled: true,
+            saved_at: None,
             matrix: [[0.9, 0.05, 0.0], [0.0, 0.7, 0.05], [0.02, 0.0, 0.8]],
             gamma: [1.2, 1.5, 0.9],
         };
