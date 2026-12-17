@@ -1,7 +1,7 @@
 # Gamescope LED Sync, Decky plugin
 
 Everyday controls for [gamescope-led-sync](../README.md): status, capture,
-brightness, saturation, gamma, smoothness, and the address of the configuration
+brightness, saturation, gamma, smoothness, diffusion, and the address of the configuration
 page. It also installs, updates and removes the service.
 
 The plugin holds no setting. `main.py` relays the interface's requests to the

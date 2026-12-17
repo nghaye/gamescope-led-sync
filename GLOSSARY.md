@@ -66,12 +66,18 @@ Reading the gamescope image to color the strip. It is either running or paused.
 _Avoid_: sync, streaming
 
 **Light settings**:
-The adjustments made to taste: brightness, saturation, gamma and smoothness.
+The adjustments made to taste: brightness, saturation, gamma, smoothness and
+diffusion.
 _Avoid_: image settings, color calibration
 
 **Smoothness**:
 How gradually the strip follows the screen. Higher is slower.
 _Avoid_: smooth, smoothing factor
+
+**Diffusion**:
+How far the color of an LED spreads to its neighbors along the strip. Smoothness
+blends colors over time, diffusion over space.
+_Avoid_: blur, spread
 
 **Calibration**:
 The guided procedure that compares reference colors on the screen with the

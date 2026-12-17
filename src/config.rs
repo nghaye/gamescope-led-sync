@@ -43,6 +43,8 @@ pub struct Light {
     pub gamma: f64,
     /// 0 follows the screen at once; higher is slower.
     pub smoothness: f64,
+    /// How far a color spreads to each side along the strip, in LEDs.
+    pub diffusion: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -130,6 +132,7 @@ impl Default for Light {
             saturation: 1.0,
             gamma: 1.0,
             smoothness: 0.5,
+            diffusion: 0.0,
         }
     }
 }
@@ -221,6 +224,7 @@ impl Config {
         check_range("light.saturation", self.light.saturation, 0.0, 4.0)?;
         check_range("light.gamma", self.light.gamma, 0.2, 4.0)?;
         check_range("light.smoothness", self.light.smoothness, 0.0, 0.95)?;
+        check_range("light.diffusion", self.light.diffusion, 0.0, 10.0)?;
         check_range("capture.fps", self.capture.fps, 1.0, 120.0)?;
         check_range(
             "capture.sample_height",
@@ -326,6 +330,7 @@ pub mod tests {
             ("[light]\nbrightness = 1.1", "light.brightness"),
             ("[light]\nsmoothness = 1.0", "light.smoothness"),
             ("[light]\ngamma = nan", "light.gamma"),
+            ("[light]\ndiffusion = 11", "light.diffusion"),
             ("[capture]\nfps = 0", "capture.fps"),
             ("[capture]\nsample_height = 10", "capture.sample_height"),
             ("[correction]\ngamma = [1, 1, 9]", "correction.gamma"),

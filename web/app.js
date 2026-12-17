@@ -208,6 +208,7 @@ function lightPanel() {
   const { light, capture, wled } = state.config;
   const decimal = (v) => v.toFixed(2);
   const percent = (v) => `${Math.round(v * 100)} %`;
+  const reach = (v) => (v ? `± ${v} LEDs` : "Off");
   const set = (key) => (v) => patch("light", key, v);
   return [
     h("h2", {}, "Light"),
@@ -222,6 +223,11 @@ function lightPanel() {
       "Smoothness (higher reacts more slowly)",
       { min: 0, max: 0.95, step: 0.05, value: light.smoothness, format: percent },
       set("smoothness"),
+    ),
+    slider(
+      "Diffusion (higher blends neighboring LEDs)",
+      { min: 0, max: 10, step: 0.5, value: light.diffusion, format: reach },
+      set("diffusion"),
     ),
     toggle("Start capturing at boot", !capture.start_paused, (on) => patch("capture", "start_paused", !on)),
     h(

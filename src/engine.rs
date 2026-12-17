@@ -42,8 +42,10 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct Engine {
-    /// Cells of the assigned LEDs, for the segments and the image shape below.
+    /// Cells of the enabled LEDs, for the segments and the image shape below.
     cells: Vec<(usize, Cell)>,
+    /// How many of these cells follow each other without interruption.
+    runs: Vec<usize>,
     segments: Vec<Segment>,
     size: (usize, usize),
     frame_number: u64,
@@ -120,8 +122,14 @@ impl Engine {
         if moved {
             self.segments = segments.clone();
             self.size = size;
-            self.cells = segments
+            let chains = layout::chains(segments);
+            self.runs = chains
                 .iter()
+                .map(|chain| chain.iter().map(|s| s.leds).sum())
+                .collect();
+            self.cells = chains
+                .into_iter()
+                .flatten()
                 .flat_map(|s| (s.first_led..).zip(layout::cells(s, frame.aspect())))
                 .collect();
         }
@@ -138,14 +146,22 @@ impl Engine {
             self.smoothed = self.target.clone();
         }
         let pace = 1.0 - state.config.light.smoothness as f32;
-        let mut colors = vec![[0; 3]; layout::strip_len(segments)];
-        let correction: &Correction = &state.config.correction;
-        for (((led, _), now), target) in self.cells.iter().zip(&mut self.smoothed).zip(&self.target)
-        {
+        for (now, target) in self.smoothed.iter_mut().zip(&self.target) {
             for c in 0..3 {
                 now[c] += pace * (target[c] - now[c]);
             }
-            colors[*led] = color::grade(*now, &state.config.light, correction);
+        }
+        let light = &state.config.light;
+        let correction: &Correction = &state.config.correction;
+        let mut colors = vec![[0; 3]; layout::strip_len(segments)];
+        let mut first = 0;
+        for &leds in &self.runs {
+            let run = first..first + leds;
+            let diffused = color::diffuse(&self.smoothed[run.clone()], light.diffusion as f32);
+            for ((led, _), color) in self.cells[run].iter().zip(diffused) {
+                colors[*led] = color::grade(color, light, correction);
+            }
+            first += leds;
         }
         self.last = Some(colors.clone());
         Action::Show(colors)
@@ -269,6 +285,33 @@ mod tests {
         s.draft = None;
         s.calibration = Some(Calibration::new());
         assert_eq!(lit(&mut s, None), off, "calibration");
+    }
+
+    #[test]
+    fn diffusion_stays_within_connected_enabled_segments() {
+        let (app, mut engine) = setup("diffusion");
+        let mut s = app.state();
+        // a and b share a corner; c reads the same place as a, after a hole.
+        let mut b = segment("b", 4, 4);
+        b.start = [1.0, 0.0];
+        b.direction = crate::config::Direction::Up;
+        s.config.segments = vec![segment("a", 0, 4), b, segment("c", 9, 4)];
+        s.config.light.diffusion = 2.0;
+        // Only the left half of the screen is lit: the first LEDs of a and c.
+        let mut frame = flat(0);
+        for row in frame.data.chunks_mut(128) {
+            row[..64].fill(200);
+        }
+        let colors = shown(engine.tick(&mut s, Some((&frame, 1))));
+        let level: Vec<u8> = colors.iter().map(|c| c[0]).collect();
+        assert!(level[1] < 200 && level[2] > 0 && level[4] > 0, "{level:?}");
+        assert_eq!(level[8], 0, "unassigned");
+
+        // Disabled: off, and without any effect on its neighbors.
+        s.config.segments[0].enabled = false;
+        let colors = shown(engine.tick(&mut s, Some((&frame, 1))));
+        assert_eq!(colors[..9], [[0; 3]; 9]);
+        assert!(colors[9][0] > 0);
     }
 
     #[test]

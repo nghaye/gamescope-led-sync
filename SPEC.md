@@ -96,12 +96,19 @@ A draft disappears when it is saved, closed, or when its page stops polling for
 
 ### 4.1 Pipeline
 
-Cell mean → smoothness → saturation → gamma → correction → brightness.
+Cell mean → smoothness → diffusion → saturation → gamma → correction → brightness.
 
 - Smoothness is an exponential average, `p += (1 - smoothness) · (target - p)`.
   It advances at every tick, not at every frame: gamescope only publishes a
   frame when the image changes, and the strip must still converge on a static
   screen.
+- `diffusion` is the reach of a bell curve, in LEDs on each side (two standard
+  deviations). It spreads a point of light and lowers its peak: at 2, an LED
+  lit alone keeps 40 % of its intensity.
+- Diffusion goes from a segment to the next when the LED numbers follow each
+  other and one starts where the other ends on the screen. It stops at holes,
+  ends and disabled segments, without darkening the last LEDs. It only applies
+  to the capture.
 - `gamma` is an exponent: above 1 darkens the midtones.
 
 ### 4.2 Correction

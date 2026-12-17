@@ -152,6 +152,41 @@ pub fn strip_len(segments: &[Segment]) -> usize {
         .unwrap_or(0)
 }
 
+/// Screen position of the end of a segment.
+fn end(s: &Segment) -> [f64; 2] {
+    let [x, y] = s.start;
+    let span = available(s) * s.length / 100.0;
+    match s.direction {
+        Direction::Right => [x + span, y],
+        Direction::Left => [x - span, y],
+        Direction::Up => [x, y + span],
+        Direction::Down => [x, y - span],
+    }
+}
+
+/// The enabled segments in LED order, grouped where the strip goes on without
+/// interruption: the next LED is at the next place on the screen.
+pub fn chains(segments: &[Segment]) -> Vec<Vec<&Segment>> {
+    // Positions may have been typed with two decimals.
+    const SAME_PLACE: f64 = 0.01;
+
+    let mut order: Vec<&Segment> = segments.iter().filter(|s| s.enabled).collect();
+    order.sort_by_key(|s| s.first_led);
+    let mut chains: Vec<Vec<&Segment>> = Vec::new();
+    for s in order {
+        let follows = |previous: &&Segment| {
+            let end = end(previous);
+            previous.first_led + previous.leds == s.first_led
+                && (0..2).all(|i| (end[i] - s.start[i]).abs() <= SAME_PLACE)
+        };
+        match chains.last_mut() {
+            Some(chain) if chain.last().is_some_and(follows) => chain.push(s),
+            _ => chains.push(vec![s]),
+        }
+    }
+    chains
+}
+
 /// The cell of each LED, in LED order. `aspect` is width / height.
 pub fn cells(s: &Segment, aspect: f64) -> Vec<Cell> {
     let [x, y] = s.start;
@@ -275,6 +310,39 @@ mod tests {
     use {super::*, crate::config::tests::segment};
 
     const WIDE: f64 = 16.0 / 9.0;
+
+    #[test]
+    fn chains_follow_the_strip_around_corners() {
+        let at = |name: &str, first_led, start, direction| Segment {
+            name: name.into(),
+            first_led,
+            ..placed(start, direction, 10)
+        };
+        // In another order than the strip.
+        let mut segments = vec![
+            at("top", 20, [0.0, 1.0], Direction::Right),
+            at("bottom", 0, [0.5, 0.0], Direction::Left),
+            at("left", 10, [0.0, 0.0], Direction::Up),
+            at("elsewhere", 30, [0.0, 1.0], Direction::Down), // not where top ends
+            at("after a hole", 41, [0.0, 0.0], Direction::Right),
+        ];
+        let names = |segments: &[Segment]| -> Vec<String> {
+            let join = |c: &Vec<&Segment>| {
+                let names: Vec<&str> = c.iter().map(|s| s.name.as_str()).collect();
+                names.join("+")
+            };
+            chains(segments).iter().map(join).collect()
+        };
+        assert_eq!(
+            names(&segments),
+            ["bottom+left+top", "elsewhere", "after a hole"]
+        );
+        segments[2].enabled = false;
+        assert_eq!(
+            names(&segments),
+            ["bottom", "top", "elsewhere", "after a hole"]
+        );
+    }
 
     #[test]
     fn make_room_shortens_the_one_overlapped_segment() {

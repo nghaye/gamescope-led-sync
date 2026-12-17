@@ -20,6 +20,7 @@ interface Light {
   saturation: number;
   gamma: number;
   smoothness: number;
+  diffusion: number;
 }
 
 interface State {
@@ -50,6 +51,7 @@ async function api<T>(path: string, body?: object): Promise<T> {
 
 const percent = (v: number) => `${Math.round(v * 100)} %`;
 const decimal = (v: number) => v.toFixed(2);
+const reach = (v: number) => (v ? `± ${v} LEDs` : "Off");
 
 const SLIDERS = [
   { key: "brightness", label: "Brightness", max: 1, min: 0, step: 0.01, format: percent },
@@ -63,6 +65,15 @@ const SLIDERS = [
     step: 0.05,
     format: percent,
     hint: "Higher reacts more slowly",
+  },
+  {
+    key: "diffusion",
+    label: "Diffusion",
+    max: 10,
+    min: 0,
+    step: 0.5,
+    format: reach,
+    hint: "Higher blends neighboring LEDs",
   },
 ] as const;
 

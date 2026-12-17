@@ -65,6 +65,34 @@ pub fn grade(c: Rgb, light: &Light, correction: &Correction) -> [u8; 3] {
     to_u8(out.map(|v| v * light.brightness as f32))
 }
 
+/// Blur a run of neighboring LEDs like a diffuser would: a bell curve that
+/// reaches `reach` LEDs on each side (two standard deviations). At the ends,
+/// only the LEDs that exist count, so that they do not get darker.
+pub fn diffuse(run: &[Rgb], reach: f32) -> Vec<Rgb> {
+    if reach <= 0.0 {
+        return run.to_vec();
+    }
+    let sigma = reach / 2.0;
+    let weights: Vec<f32> = (0..=(3.0 * sigma).ceil() as usize)
+        .map(|d| (-0.5 * (d as f32 / sigma).powi(2)).exp())
+        .collect();
+    (0..run.len())
+        .map(|i| {
+            let first = i.saturating_sub(weights.len() - 1);
+            let last = (i + weights.len()).min(run.len());
+            let (mut sum, mut total) = ([0f32; 3], 0f32);
+            for (j, led) in (first..).zip(&run[first..last]) {
+                let weight = weights[i.abs_diff(j)];
+                for c in 0..3 {
+                    sum[c] += weight * led[c];
+                }
+                total += weight;
+            }
+            sum.map(|v| v / total)
+        })
+        .collect()
+}
+
 pub fn to_u8(c: Rgb) -> [u8; 3] {
     c.map(|v| v.round().clamp(0.0, 255.0) as u8)
 }
@@ -225,6 +253,26 @@ mod tests {
                 assert!((out[k] - c[k]).abs() < 1.5, "{c:?} -> {out:?}");
             }
         }
+    }
+
+    #[test]
+    fn diffusion_spreads_a_point_and_keeps_a_flat_color() {
+        let mut run = vec![[0.0; 3]; 21];
+        run[10] = [200.0, 0.0, 100.0];
+        assert_eq!(diffuse(&run, 0.0), run);
+        let spread = diffuse(&run, 2.0);
+        assert!((spread[10][0] - 80.0).abs() < 1.0, "{:?}", spread[10]);
+        assert!(spread[9][0] > 40.0 && spread[9] == spread[11]);
+        assert!(spread[10][0] > spread[9][0] && spread[9][0] > spread[8][0]);
+        assert_eq!(spread[9][1], 0.0);
+        assert_eq!(spread[0], [0.0; 3]);
+        let light: f32 = spread.iter().map(|c| c[0]).sum();
+        assert!((light - 200.0).abs() < 0.1, "{light}");
+        // Up to the ends, even when the run is shorter than the curve.
+        for c in diffuse(&[[90.0; 3]; 4], 10.0) {
+            assert!((c[0] - 90.0).abs() < 0.01, "{c:?}");
+        }
+        assert!(diffuse(&[], 3.0).is_empty());
     }
 
     #[test]
