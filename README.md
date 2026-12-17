@@ -5,12 +5,12 @@ sessions. It reads the image from gamescope, computes one color per LED and
 sends them to a [WLED](https://kno.wled.ge) controller on the local network. The
 HDMI signal is not touched, and nothing leaves your network.
 
-![The layout editor](./docs/layout.png)
+![The Light tab: the captured image with the LEDs around it](./docs/light.png)
 
 - **Any strip shape.** The strip is a list of segments that you place on the
   screen: around the TV, behind the speakers, along the furniture.
 - **A web page to configure it**, from a phone or a computer, with a live
-  preview of the LEDs.
+  preview of the screen and the LEDs.
 - **Color calibration.** Match the strip to your TV on 20 colors, and a
   correction is applied from then on.
 - **A Decky plugin** for everyday controls from the Steam interface.
@@ -48,6 +48,8 @@ tells you so, and saves the old file as `config.toml.bak` at the first change.
 
 ## Describe the strip
 
+![The Layout tab: one color per segment, the left speaker disabled](./docs/layout.png)
+
 A segment is a run of consecutive LEDs in a straight line.
 
 | Setting        | Meaning                                                                         |
@@ -69,11 +71,31 @@ segment takes LEDs from its neighbor, the page offers to shorten the neighbor.
 LEDs outside the TV can read any part of the screen. For a speaker on the left,
 use the left edge like the LEDs of the TV: several segments can share an area.
 
+## Adjust the light
+
+The **Light** tab applies every change at once, and the preview shows the
+captured image with the colors sent to the LEDs. The same sliders are in the
+Decky plugin.
+
+| Setting    | Effect                                                                              |
+| ---------- | ----------------------------------------------------------------------------------- |
+| Brightness | Dims the strip. It cannot go above the brightness set in WLED                       |
+| Saturation | 0 is grayscale, 1 leaves the colors unchanged                                       |
+| Gamma      | Higher darkens the midtones                                                         |
+| Smoothness | Blends colors over time: higher follows the screen more slowly                      |
+| Diffusion  | Blends neighboring LEDs: a small bright detail no longer stands out on a single LED |
+
+Diffusion is off by default. It helps most when the strip is dense or close to
+the wall; 2 to 4 LEDs is a good start.
+
 ## Calibrate the colors
+
+![The Calibration tab: matching orange](./docs/calibration.png)
 
 Turn the room lights down, then start the wizard from the **Calibration** tab.
 The TV shows 20 colors; for each one, move the sliders until the strip matches.
-At the end, compare with and without the correction before saving it.
+At the end, compare with and without the correction before saving it. The tab then
+shows the date and the values of the saved correction, which you can switch off.
 
 The plugin displays the colors on the TV. Without Decky, open
 `http://<machine>:8787/screen` on it.
