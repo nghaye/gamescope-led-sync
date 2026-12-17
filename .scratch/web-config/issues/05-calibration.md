@@ -1,11 +1,11 @@
 # 05: Calibration procedure and correction fit
 
-**Status:** ready-for-agent
+**Status:** done (commit 25d2cb6 on web-config)
 
 Blocked by: 03, 04
 
 Spec: `SPEC.md`
 
-- [ ] SPEC §4.3 state machine
-- [ ] The fit recovers a known synthetic distortion
-- [ ] Timeout and cancel restore everything
+- [x] SPEC §4.3 state machine
+- [x] The fit recovers a known synthetic distortion
+- [x] Timeout and cancel restore everything

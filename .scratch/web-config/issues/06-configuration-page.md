@@ -1,12 +1,12 @@
 # 06: Configuration page with the segment editor
 
-**Status:** ready-for-agent
+**Status:** done (commit 5593847 on web-config)
 
 Blocked by: 04, 05
 
 Spec: `SPEC.md`
 
-- [ ] Light, layout, calibration and settings
-- [ ] Works on a phone and on a desktop
-- [ ] Every edit visible at once on the preview and the strip
-- [ ] Checked in a real browser
+- [x] Light, layout, calibration and settings
+- [x] Works on a phone and on a desktop
+- [x] Every edit visible at once on the preview and the strip
+- [x] Checked in a real browser
