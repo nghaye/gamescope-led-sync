@@ -1,9 +1,13 @@
-# gamescope-led-sync
+# steam-ambient-sync
 
 Ambient light behind a TV for [gamescope](https://github.com/ValveSoftware/gamescope)
 sessions. It reads the image from gamescope, computes one color per LED and
 sends them to a [WLED](https://kno.wled.ge) controller on the local network. The
 HDMI signal is not touched, and nothing leaves your network.
+
+It started as a fork of
+[larry0x/gamescope-led-sync](https://github.com/larry0x/gamescope-led-sync) and is
+now a separate project: see [Origin](#origin).
 
 ![The Light tab: the captured image with the LEDs around it](./docs/light.png)
 
@@ -25,11 +29,11 @@ Desktop sessions outside gamescope are not captured.
 
 ## Install
 
-1. Download `gamescope-led-sync-decky-<version>.zip` from the
-   [releases](https://github.com/nghaye/gamescope-led-sync/releases).
+1. Download `steam-ambient-sync-decky-<version>.zip` from the
+   [releases](https://github.com/nghaye/steam-ambient-sync/releases).
 2. In Steam, open Decky, then its settings, enable developer mode and choose
    **Install plugin from ZIP file**.
-3. Open the **Gamescope LED Sync** plugin. It shows an address and a QR code:
+3. Open the **Steam Ambient Sync** plugin. It shows an address and a QR code:
    open the page on a phone or a computer.
 4. In **Controller**, enter the address of WLED. If the page warns that WLED
    only drives its main segment, accept the fix.
@@ -125,7 +129,7 @@ screenshot folder in the Steam settings.
 
 ## Configuration file
 
-Everything is in `~/.config/gamescope-led-sync/config.toml`. You can edit it by
+Everything is in `~/.config/steam-ambient-sync/config.toml`. You can edit it by
 hand: changes apply at once, and an invalid file is ignored with an explanation
 on the page. See the [commented example](./deploy/config.toml.example). Saving
 from the page or the plugin removes comments.
@@ -141,9 +145,9 @@ see the captured image and the images of your home directory.
 | ---------------------------- | -------------------------------------------------------------------------------- |
 | Part of the strip stays dark | In WLED: Config, Sync Interfaces, Realtime, disable “Use main segment only”       |
 | Strip too dim                | Raise the brightness in WLED; this program can only lower it                     |
-| Anything else                | `journalctl --user -u gamescope-led-sync -f`                                     |
+| Anything else                | `journalctl --user -u steam-ambient-sync -f`                                     |
 
-`gamescope-led-sync --once --dump frame.png` saves the captured image and prints
+`steam-ambient-sync --once --dump frame.png` saves the captured image and prints
 the color of each segment. `--dry-run` does everything except sending to WLED.
 
 ## Development
@@ -166,6 +170,19 @@ Pushing a `v1.2.3` tag publishes the zip as a GitHub release.
 [SPEC.md](./SPEC.md) describes the behavior, [GLOSSARY.md](./GLOSSARY.md) the
 vocabulary, and [docs/adr](./docs/adr) the decisions.
 
+## Origin
+
+This project began as a fork of
+[gamescope-led-sync](https://github.com/larry0x/gamescope-led-sync) by
+[larry0x](https://github.com/larry0x), who wrote the first bridge from gamescope
+to WLED. It has been largely rewritten since, and the original repository is
+archived, so it continues here under its own name. The original commits are kept in
+the history. larry0x is not involved in this version: please report problems here.
+
+This project is not affiliated with or endorsed by Valve. Steam is a trademark of
+Valve Corporation.
+
 ## License
 
-Copyright 2026 larry0x, nghaye. [Apache License 2.0](./LICENSE).
+Copyright 2026 larry0x, nghaye. [Apache License 2.0](./LICENSE), see also
+[NOTICE](./NOTICE).

@@ -1,4 +1,4 @@
-# SPEC — gamescope-led-sync 1.0
+# SPEC — steam-ambient-sync 2.0
 
 What the code cannot say by itself: domain rules, external contracts and the
 reasons behind them. Vocabulary: [GLOSSARY.md](./GLOSSARY.md). Architecture
@@ -26,7 +26,7 @@ the editor keep working while no gamescope session exists.
 ## 2. Configuration file
 
 One TOML file holds everything. Lookup: `--config`, then
-`$XDG_CONFIG_HOME/gamescope-led-sync/config.toml` (default `~/.config`), then
+`$XDG_CONFIG_HOME/steam-ambient-sync/config.toml` (default `~/.config`), then
 built-in defaults. Schema, defaults and bounds: `src/config.rs`, documented in
 `deploy/config.toml.example`.
 

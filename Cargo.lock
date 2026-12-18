@@ -261,27 +261,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
-name = "gamescope-led-sync"
-version = "1.0.0"
-dependencies = [
- "argon2",
- "clap",
- "libc",
- "percent-encoding",
- "pipewire",
- "qrcode",
- "serde",
- "serde_json",
- "thiserror",
- "tiny_http",
- "toml",
- "tracing",
- "tracing-subscriber",
- "ureq",
- "x11rb",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -683,6 +662,27 @@ name = "smallvec"
 version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
+
+[[package]]
+name = "steam-ambient-sync"
+version = "2.0.0"
+dependencies = [
+ "argon2",
+ "clap",
+ "libc",
+ "percent-encoding",
+ "pipewire",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tiny_http",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "x11rb",
+]
 
 [[package]]
 name = "subtle"

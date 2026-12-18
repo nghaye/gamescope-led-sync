@@ -3,7 +3,7 @@
 use std::process::{Command, Output};
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_gamescope-led-sync"))
+    Command::new(env!("CARGO_BIN_EXE_steam-ambient-sync"))
         .args(args)
         .output()
         .unwrap()
@@ -14,7 +14,7 @@ fn version_is_one_line() {
     let out = run(&["--version"]);
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
-        format!("gamescope-led-sync {}\n", env!("CARGO_PKG_VERSION"))
+        format!("steam-ambient-sync {}\n", env!("CARGO_PKG_VERSION"))
     );
 }
 

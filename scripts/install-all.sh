@@ -5,14 +5,14 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-plugin="Gamescope LED Sync"
+plugin="Steam Ambient Sync"
 case "${1:-}" in
   "")
     scripts/package-plugin.sh
     node plugin/decky-api.mjs install \
-      "$PWD/dist/gamescope-led-sync-decky-$(scripts/version.sh).zip" "$plugin"
+      "$PWD/dist/steam-ambient-sync-decky-$(scripts/version.sh).zip" "$plugin"
     # The plugin installs the daemon when it loads: wait for the real result.
-    name=gamescope-led-sync
+    name=steam-ambient-sync
     for _ in {1..30}; do
       if cmp -s "target/release/$name" "$HOME/.local/bin/$name" &&
         systemctl --user is-active --quiet "$name"; then

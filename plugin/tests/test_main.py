@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
         self.root = Path(directory.name)
         self.systemctl = mock.Mock(return_value=(True, ""))
         patches = {"PAYLOAD": self.root / "payload", "_systemctl": self.systemctl}
-        for name in ("CONFIG", "BINARY", "UNIT_FILE", "LICENSE", "OLD_DESKTOP"):
+        for name in ("CONFIG", "BINARY", "UNIT_FILE", "LICENSE"):
             patches[name] = self.root / "home" / name
         for name, value in patches.items():
             patch = mock.patch.object(main, name, value)
@@ -33,7 +33,7 @@ class Base(unittest.TestCase):
 
     def ship(self, version):
         main.PAYLOAD.mkdir(exist_ok=True)
-        for name in ("gamescope-led-sync", main.UNIT, "LICENSE"):
+        for name in ("steam-ambient-sync", main.UNIT, "LICENSE"):
             (main.PAYLOAD / name).write_text(f"{name} {version}")
 
     def verbs(self):
@@ -57,12 +57,10 @@ class Install(Base):
     def test_update_replaces_and_restarts(self):
         self.ship(1)
         main.install()
-        main.OLD_DESKTOP.write_text("old")
         self.systemctl.reset_mock()
         self.ship(2)
         main.install()
-        self.assertEqual(main.BINARY.read_text(), "gamescope-led-sync 2")
-        self.assertFalse(main.OLD_DESKTOP.exists())
+        self.assertEqual(main.BINARY.read_text(), "steam-ambient-sync 2")
         self.assertIn("restart", self.verbs())
 
     def test_repair_restarts_an_unchanged_install(self):

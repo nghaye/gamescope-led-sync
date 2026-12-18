@@ -288,12 +288,12 @@ impl Config {
 }
 
 const HEADER: &str = "\
-# gamescope-led-sync. Edits are applied live, but comments are lost when the
+# steam-ambient-sync. Edits are applied live, but comments are lost when the
 # configuration page saves. Every key is documented in config.toml.example.
 
 ";
 
-/// `$XDG_CONFIG_HOME/gamescope-led-sync/config.toml`, `~/.config` by default.
+/// `$XDG_CONFIG_HOME/steam-ambient-sync/config.toml`, `~/.config` by default.
 pub fn default_path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -301,7 +301,7 @@ pub fn default_path() -> PathBuf {
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         });
-    base.join("gamescope-led-sync/config.toml")
+    base.join("steam-ambient-sync/config.toml")
 }
 
 #[cfg(test)]

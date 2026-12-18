@@ -1,4 +1,4 @@
-# gamescope-led-sync configuration. Normally written by the configuration page
+# steam-ambient-sync configuration. Normally written by the configuration page
 # (http://<this machine>:8787). Every key is optional and shown here with its
 # default, except the host and the segments. Unknown keys are errors.
 

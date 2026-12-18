@@ -368,7 +368,7 @@ fn session(
 
     let stream = StreamRc::new(
         core.clone(),
-        "gamescope-led-sync",
+        "steam-ambient-sync",
         properties! {
             *pw::keys::MEDIA_TYPE => "Video",
             *pw::keys::MEDIA_CATEGORY => "Capture",

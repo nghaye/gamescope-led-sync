@@ -1,4 +1,4 @@
-# gamescope-led-sync
+# steam-ambient-sync
 
 Ambient lighting for gamescope sessions: the colors of the screen are extended
 onto an addressable LED strip driven by a WLED controller.

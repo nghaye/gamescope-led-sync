@@ -17,16 +17,14 @@ from pathlib import Path
 
 import decky
 
-UNIT = "gamescope-led-sync.service"
+UNIT = "steam-ambient-sync.service"
 DEFAULT_PORT = 8787
 
 HOME = Path.home()
-CONFIG = HOME / ".config/gamescope-led-sync/config.toml"
-BINARY = HOME / ".local/bin/gamescope-led-sync"
+CONFIG = HOME / ".config/steam-ambient-sync/config.toml"
+BINARY = HOME / ".local/bin/steam-ambient-sync"
 UNIT_FILE = HOME / ".config/systemd/user" / UNIT
-LICENSE = HOME / ".local/share/gamescope-led-sync/LICENSE"
-# Installed by versions before 1.0.
-OLD_DESKTOP = HOME / ".local/share/applications/gamescope-led-sync-calibrate.desktop"
+LICENSE = HOME / ".local/share/steam-ambient-sync/LICENSE"
 
 PAYLOAD = Path(__file__).resolve().parent / "payload"
 
@@ -34,7 +32,7 @@ PAYLOAD = Path(__file__).resolve().parent / "payload"
 def _targets():
     """(shipped file, installed file, mode)"""
     return [
-        (PAYLOAD / "gamescope-led-sync", BINARY, 0o755),
+        (PAYLOAD / "steam-ambient-sync", BINARY, 0o755),
         (PAYLOAD / UNIT, UNIT_FILE, 0o644),
         (PAYLOAD / "LICENSE", LICENSE, 0o644),
     ]
@@ -83,7 +81,6 @@ def install(force=False):
             return None
         for source, target, mode in changed:
             _copy(source, target, mode)
-        OLD_DESKTOP.unlink(missing_ok=True)
         for command in (["daemon-reload"], ["enable", UNIT], ["restart", UNIT]):
             done, message = _systemctl(*command)
             if not done:
@@ -96,7 +93,7 @@ def install(force=False):
 def uninstall():
     """Remove everything but the configuration."""
     _systemctl("disable", "--now", UNIT)
-    for path in (BINARY, UNIT_FILE, LICENSE, OLD_DESKTOP):
+    for path in (BINARY, UNIT_FILE, LICENSE):
         path.unlink(missing_ok=True)
     _systemctl("daemon-reload")
 

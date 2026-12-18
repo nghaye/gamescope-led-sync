@@ -1,7 +1,7 @@
 {
-  "name": "gamescope-led-sync",
-  "version": "1.0.0",
-  "description": "Decky Loader plugin for gamescope-led-sync",
+  "name": "steam-ambient-sync",
+  "version": "2.0.0",
+  "description": "Decky Loader plugin for steam-ambient-sync",
   "type": "module",
   "scripts": {
     "build": "rollup -c",

@@ -6,7 +6,7 @@ use {clap::Parser, std::path::PathBuf};
 #[derive(Debug, Parser)]
 #[command(version, about)]
 pub struct Cli {
-    /// Config file, instead of ~/.config/gamescope-led-sync/config.toml
+    /// Config file, instead of ~/.config/steam-ambient-sync/config.toml
     #[arg(long, value_name = "PATH")]
     pub config: Option<PathBuf>,
 

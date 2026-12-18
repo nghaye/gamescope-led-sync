@@ -59,7 +59,7 @@ jobs:
       - run: scripts/package-plugin.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: gamescope-led-sync-decky
+          name: steam-ambient-sync-decky
           path: dist/
 
   release:
@@ -74,7 +74,7 @@ jobs:
         run: test "$(scripts/version.sh)" = "${GITHUB_REF_NAME#v}"
       - uses: actions/download-artifact@v4
         with:
-          name: gamescope-led-sync-decky
+          name: steam-ambient-sync-decky
           path: dist
       - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
         env:

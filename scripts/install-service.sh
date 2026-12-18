@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-name=gamescope-led-sync
+name=steam-ambient-sync
 binary="$HOME/.local/bin/$name"
 unit="$HOME/.config/systemd/user/$name.service"
 

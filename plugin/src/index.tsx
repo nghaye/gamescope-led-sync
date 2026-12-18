@@ -276,7 +276,7 @@ function Content() {
 
 // ------------------------------------------------------------------ full screen
 
-const ROUTE = "/gamescope-led-sync/screen";
+const ROUTE = "/steam-ambient-sync/screen";
 let screen: Screen = null;
 let open = false;
 
@@ -334,8 +334,8 @@ export default definePlugin(() => {
     .then((answer) => onScreen(answer.screen))
     .catch(() => {});
   return {
-    name: "Gamescope LED Sync",
-    titleView: <div className={staticClasses.Title}>Gamescope LED Sync</div>,
+    name: "Steam Ambient Sync",
+    titleView: <div className={staticClasses.Title}>Steam Ambient Sync</div>,
     content: <Content />,
     icon: <FaLightbulb />,
     onDismount() {

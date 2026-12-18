@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build dist/gamescope-led-sync-decky-<version>.zip and its .sha256: the Decky
+# Build dist/steam-ambient-sync-decky-<version>.zip and its .sha256: the Decky
 # plugin with the daemon it installs (SPEC §9).
 # Needs cargo, npm and python3.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-name=gamescope-led-sync
+name=steam-ambient-sync
 version="$(scripts/version.sh)"
 
 cargo build --release --locked
@@ -13,7 +13,7 @@ cargo build --release --locked
 
 rm -rf plugin/payload
 install -Dm755 "target/release/$name" "plugin/payload/$name"
-install -m644 "deploy/$name.service" LICENSE plugin/payload/
+install -m644 "deploy/$name.service" LICENSE NOTICE plugin/payload/
 
 mkdir -p dist
 zip="$name-decky-$version.zip"

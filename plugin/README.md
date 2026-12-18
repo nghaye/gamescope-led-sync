@@ -1,6 +1,6 @@
-# Gamescope LED Sync, Decky plugin
+# Steam Ambient Sync, Decky plugin
 
-Everyday controls for [gamescope-led-sync](../README.md): status, capture,
+Everyday controls for [steam-ambient-sync](../README.md): status, capture,
 brightness, saturation, gamma, smoothness, diffusion, and the address of the configuration
 page. It also installs, updates and removes the service.
 

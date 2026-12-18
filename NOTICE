@@ -1,0 +1,9 @@
+steam-ambient-sync
+Copyright 2026 larry0x, nghaye
+
+This product is a modified version of gamescope-led-sync by larry0x,
+https://github.com/larry0x/gamescope-led-sync, licensed under the Apache
+License, Version 2.0.
+
+nghaye has changed or replaced most of the original files. The git history of
+this repository records each change and its author.
