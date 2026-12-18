@@ -93,6 +93,11 @@ The result of a calibration, which compensates for the strip's own color
 response. It can be switched on and off.
 _Avoid_: calibration factor, gains
 
+**Trial**:
+Showing a screenshot full screen on the TV to judge the strip on it, with
+or without the correction.
+_Avoid_: preview, demo
+
 ### Parts
 
 **Daemon**:

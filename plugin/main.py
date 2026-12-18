@@ -154,13 +154,13 @@ class Plugin:
         shown = None
         while True:
             try:
-                color = json.loads(await asyncio.to_thread(request, "calibration/color"))["color"]
+                screen = json.loads(await asyncio.to_thread(request, "screen"))["screen"]
             except (OSError, ValueError):
-                color = None
-            if color != shown:
-                shown = color
-                await decky.emit("calibration_color", color)
-            await asyncio.sleep(0.25 if color else 1)
+                screen = None
+            if screen != shown:
+                shown = screen
+                await decky.emit("screen", screen)
+            await asyncio.sleep(0.25 if screen else 1)
 
     async def _uninstall(self):
         # Not in a thread: Decky has closed its socket to this process, and its

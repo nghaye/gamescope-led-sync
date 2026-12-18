@@ -4,7 +4,7 @@
 const $ = (id) => document.getElementById(id);
 
 let state; // GET /api/state
-let live = { colors: "", status: {}, calibration: null };
+let live = { colors: "", status: {}, calibration: null, trial: null };
 let controller = null; // result of the last WLED test
 let segments = []; // the layout being edited
 let cells = []; // where the daemon places them
@@ -552,7 +552,7 @@ const sendAdjust = throttled((rgb) => api("calibration/adjust", { rgb }), 50);
 
 function calibrationPanel() {
   const c = live.calibration;
-  if (!c) return calibrationIntro();
+  if (!c) return live.trial ? trialPanel() : calibrationIntro();
   return c.review ? calibrationReview(c) : calibrationStep(c);
 }
 
@@ -570,19 +570,105 @@ function calibrationIntro() {
       "Turn the room lights down and let the strip and the TV warm up for a few minutes. Saturation and gamma, SDR and HDR, return to 1 when you save the result.",
     ),
     h("button.primary", { type: "button", onclick: act("start") }, "Start the calibration"),
+    h("h2", {}, "Try it on a game"),
+    h("p.hint", {}, "Shows a screenshot of the console full screen on the TV while the strip follows it."),
+    trialImages(),
     ...savedCorrection(),
+  ];
+}
+
+async function showTrial(image) {
+  try {
+    await api(image ? "trial" : "trial/close", { image });
+    live.trial = image;
+    drawn = null;
+    render();
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
+let folder = null; // GET /api/folder: the screenshots and the folders next to them
+let browsing = false;
+
+/** Without a path, the folder chosen last time. */
+async function openFolder(path) {
+  try {
+    folder = await api(path ? `folder?path=${encodeURIComponent(path)}` : "folder");
+    if (path && folder.images.length) patch("trial", "folder", folder.path);
+    if (tab() === "calibration" && !live.calibration) render();
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
+function folderChooser() {
+  const { path, parent, folders, images } = folder;
+  const go = (text, to) => h("button", { type: "button", onclick: () => openFolder(to) }, text);
+  return h(
+    "details",
+    {
+      open: browsing || !images.length,
+      ontoggle: (e) => {
+        browsing = e.target.open;
+      },
+    },
+    h("summary", {}, `Folder: ${path}`),
+    h("div.folders", {}, parent && go("↑ Parent folder", parent), ...folders.map((n) => go(n, `${path}/${n}`))),
+  );
+}
+
+function trialImages() {
+  if (!folder) return null;
+  const { path, images } = folder;
+  return h(
+    "div.stack",
+    {},
+    folderChooser(),
+    !images.length && h("p.hint", {}, "No image here. Choose a folder of the console that contains screenshots."),
+    h(
+      "div.images",
+      { role: "group", "aria-label": "Screenshots" },
+      images.map((name) => {
+        const image = `${path}/${name}`;
+        return h(
+          "button",
+          { type: "button", "aria-pressed": `${image === live.trial}`, onclick: () => showTrial(image) },
+          // ponytail: full-size files as thumbnails, only fetched when scrolled to
+          h("img", { loading: "lazy", src: `api/folder/image?path=${encodeURIComponent(image)}`, alt: "" }),
+          h("span", {}, name.replace(/\.[^.]+$/, "")),
+        );
+      }),
+    ),
+  );
+}
+
+const correctionToggle = () =>
+  toggle("Use the correction", state.config.correction.enabled, (on) => patch("correction", "enabled", on));
+
+function trialPanel() {
+  return [
+    h("h2", {}, "Try it on a game"),
+    trialImages(),
+    state.calibrated ? correctionToggle() : h("p.hint", {}, "No calibration saved yet: there is nothing to compare."),
+    h(
+      "p.hint",
+      {},
+      `The image stays on the TV while you adjust the Light tab. Open ${state.url}/screen in a browser on the TV if it does not appear by itself.`,
+    ),
+    h("div.row", {}, h("button.primary", { type: "button", onclick: () => showTrial(null) }, "Close the image")),
   ];
 }
 
 function savedCorrection() {
   if (!state.calibrated) return [h("h2", {}, "Saved calibration"), h("p.hint", {}, "No calibration saved yet.")];
-  const { enabled, saved_at, matrix, gamma } = state.config.correction;
+  const { saved_at, matrix, gamma } = state.config.correction;
   const date = saved_at && new Date(saved_at * 1000).toLocaleString([], { dateStyle: "long", timeStyle: "short" });
   const head = (scope, text) => h("th", { scope }, text);
   return [
     h("h2", {}, "Saved calibration"),
     h("p", {}, date ? `Saved on ${date}.` : "Saved on an unknown date, by a version that did not record it."),
-    toggle("Use the correction", enabled, (on) => patch("correction", "enabled", on)),
+    correctionToggle(),
     h(
       "table",
       {},
@@ -820,13 +906,16 @@ const tab = () => {
   return name in PANELS ? name : state.config.wled.host ? "light" : "controller";
 };
 
+/** Whether the preview shows the captured image, with the LEDs around the TV. */
+const around = () => tab() === "light" || (tab() === "calibration" && live.trial != null);
+
 function render() {
   const current = tab();
   for (const a of $("tabs").children) {
     if (a.hash === `#${current}`) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  $("screen").classList.toggle("around", current === "light");
+  $("screen").classList.toggle("around", around());
   $("app").classList.toggle("calibrating", current === "calibration" && live.calibration != null);
   const panel = $("panel");
   panel.className = "stack";
@@ -902,7 +991,7 @@ function renderStatus() {
 
 const color = (led) => (led * 6 < live.colors.length ? `#${live.colors.slice(led * 6, led * 6 + 6)}` : "#1c1c1c");
 let drawn = null; // the colors on the canvas, null to draw again
-let image = null; // what the capture sees, on the Light tab only
+let image = null; // what the capture sees, if the preview shows it
 let imageNumber = null;
 let imageLoading = false;
 let imageAt = 0;
@@ -910,7 +999,7 @@ const IMAGE_DELAY = 250; // ms: 4 images per second at most
 
 /** Fetch the captured image if it changed and someone is looking at it. */
 async function refreshImage() {
-  if (tab() !== "light" || document.hidden || imageLoading || live.image === imageNumber) return;
+  if (!around() || document.hidden || imageLoading || live.image === imageNumber) return;
   const number = live.image;
   if (number !== null && performance.now() - imageAt < IMAGE_DELAY) return;
   let next = null;
@@ -934,7 +1023,7 @@ async function refreshImage() {
 
 function emptyText() {
   if (!cells.length) return "No LED segments yet. Add them in Layout.";
-  if (tab() !== "light" || image) return "";
+  if (!around() || image) return "";
   return { off: "The capture is paused.", waiting: "Waiting for a game session." }[live.status.capture] ?? "";
 }
 
@@ -966,11 +1055,11 @@ function edge({ direction, cells: [[x, y, w, h]] }) {
 /**
  * Where everything goes on the canvas, as [x, y, width, height] shares of it
  * from the top left: the TV, and the cells of each segment. They are inside the
- * TV, where they read the image, or around it on the Light tab. There, segments
+ * TV, where they read the image, or around it with the captured image. There, segments
  * that share a part of an edge are stacked outwards, in the order of the layout.
  */
 function place() {
-  if (tab() !== "light") {
+  if (!around()) {
     return { tv: [0, 0, 1, 1], leds: cells.map((s) => s.cells.map(([x, y, w, h]) => [x, 1 - y - h, w, h])) };
   }
   const taken = { top: [], bottom: [], left: [], right: [] };
@@ -1025,7 +1114,7 @@ function draw() {
   const tvRect = [tv[0] * w, tv[1] * h, tv[2] * w, tv[3] * h];
   ctx.fillStyle = "#080808";
   ctx.fillRect(...tvRect);
-  if (tab() === "light" && image) ctx.drawImage(image, ...tvRect);
+  if (around() && image) ctx.drawImage(image, ...tvRect);
   const glow = $("glow").getContext("2d");
   glow.clearRect(0, 0, 160, 90);
   for (const i of drawingOrder()) {
@@ -1127,6 +1216,7 @@ let wasTab;
 function tabChanged() {
   const now = tab();
   if (now === "layout" && wasTab !== "layout") pushDraft();
+  if (now === "calibration" && wasTab !== "calibration") openFolder();
   if (wasTab === "layout" && now !== "layout" && !dirty) closeDraft();
   wasTab = now;
   drawn = null;
@@ -1135,10 +1225,10 @@ function tabChanged() {
 
 async function poll() {
   const editing = tab() === "layout" || dirty;
-  const query = live.calibration ? "?calibration" : editing ? "?editor" : "";
+  const alive = [live.calibration ? "calibration" : editing && "editor", live.trial && "trial"].filter(Boolean);
   try {
-    const before = live.calibration;
-    live = await api(`live${query}`);
+    const { calibration: before, trial } = live;
+    live = await api(`live?${alive.join("&")}`);
     // The draft expires when the page sleeps in the background.
     if (editing && !live.draft && !live.calibration) pushDraft();
     if (live.revision !== state.revision && !Object.keys(pendingPatch).length) {
@@ -1150,6 +1240,11 @@ async function poll() {
     if (!before !== !c) {
       if (c && tab() !== "calibration") location.hash = "calibration";
       render();
+    }
+    // Closed with B on the TV, or started from another page.
+    if (trial !== live.trial) {
+      drawn = null;
+      if (tab() === "calibration") render();
     }
     if (c && $("measured")) $("measured").textContent = measuredText(c);
     if (error === OFFLINE) showError("");

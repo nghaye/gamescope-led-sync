@@ -6,6 +6,7 @@ use {
         calibration::Calibration,
         config::{Config, ConfigError, Segment},
         layout::Frame,
+        trial::Trial,
     },
     std::{
         collections::HashSet,
@@ -22,7 +23,7 @@ use {
 
 /// Without news from its page, a draft is dropped after this delay.
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Same for a calibration.
+/// Same for a calibration or a trial.
 const CALIBRATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +71,7 @@ pub struct State {
     pub hdr: bool,
     pub draft: Option<Draft>,
     pub calibration: Option<Calibration>,
+    pub trial: Option<Trial>,
     /// Last colors computed for the strip.
     pub colors: Vec<[u8; 3]>,
     /// Whether the daemon currently drives the strip.
@@ -88,6 +90,8 @@ pub struct App {
     state: Mutex<State>,
     frame: Mutex<FrameSlot>,
     pub sessions: Mutex<HashSet<String>>,
+    /// The screenshots of a trial can only come from there.
+    pub home: PathBuf,
     pub dry_run: bool,
     quit: AtomicBool,
 }
@@ -131,12 +135,14 @@ impl App {
                 hdr: false,
                 draft: None,
                 calibration: None,
+                trial: None,
                 colors: Vec::new(),
                 sending: false,
                 wled_error: None,
             }),
             frame: Mutex::default(),
             sessions: Mutex::default(),
+            home: std::env::home_dir().unwrap_or_default(),
             dry_run,
             quit: AtomicBool::new(false),
         }
@@ -160,10 +166,13 @@ impl App {
 }
 
 impl State {
-    /// Whether someone needs the image: the strip, a live draft, or the
-    /// calibration, which measures the screen.
+    /// Whether someone needs the image: the strip, a live draft, a trial, or
+    /// the calibration, which measures the screen.
     pub fn capture_wanted(&self) -> bool {
-        !self.paused || self.calibration.is_some() || self.draft.as_ref().is_some_and(|d| d.live)
+        !self.paused
+            || self.calibration.is_some()
+            || self.trial.is_some()
+            || self.draft.as_ref().is_some_and(|d| d.live)
     }
 
     /// Pick up a hand edit of the file.
@@ -209,7 +218,7 @@ impl State {
         Ok(())
     }
 
-    /// Drop the draft and the calibration of pages that went away.
+    /// Drop the draft, the calibration and the trial of pages that went away.
     pub fn expire(&mut self, now: Instant) {
         let gone = |seen: Instant, timeout| now.saturating_duration_since(seen) > timeout;
         if self
@@ -228,6 +237,14 @@ impl State {
             tracing::info!("calibration page gone, calibration cancelled");
             self.calibration = None;
         }
+        if self
+            .trial
+            .as_ref()
+            .is_some_and(|t| gone(t.seen, CALIBRATION_TIMEOUT))
+        {
+            tracing::info!("configuration page gone, trial closed");
+            self.trial = None;
+        }
     }
 }
 
@@ -244,7 +261,9 @@ pub mod tests {
         if let Some(text) = text {
             fs::write(&path, text).unwrap();
         }
-        (App::new(path.clone(), true), path)
+        let mut app = App::new(path.clone(), true);
+        app.home = dir;
+        (app, path)
     }
 
     #[test]
@@ -304,12 +323,17 @@ pub mod tests {
             seen: now,
         });
         s.calibration = Some(Calibration::new());
+        s.trial = Some(Trial {
+            image: String::new(),
+            seen: now,
+        });
         assert!(s.capture_wanted());
         s.expire(now + Duration::from_secs(9));
         assert!(s.draft.is_some());
         s.expire(now + Duration::from_secs(11));
         assert!(s.draft.is_none() && s.calibration.is_some());
         s.expire(now + Duration::from_secs(32));
-        assert!(s.calibration.is_none() && !s.capture_wanted());
+        assert!(s.calibration.is_none() && s.trial.is_none());
+        assert!(!s.capture_wanted());
     }
 }

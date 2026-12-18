@@ -8,6 +8,7 @@ license = "Apache-2.0"
 argon2             = "0.5"
 clap               = { version = "4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 libc               = "0.2"
+percent-encoding   = "2"
 pipewire           = "0.10"
 qrcode             = { version = "0.14", default-features = false, features = ["svg"] }
 serde              = { version = "1", features = ["derive"] }

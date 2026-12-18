@@ -12,6 +12,7 @@ mod hdr;
 mod http;
 mod layout;
 mod output;
+mod trial;
 mod wled;
 
 use {

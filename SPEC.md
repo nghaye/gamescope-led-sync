@@ -11,7 +11,7 @@ User documentation: [README.md](./README.md).
 | ---- | ---- |
 | Daemon (`src/`) | Captures gamescope, computes the colors, drives WLED, owns the config file, serves the page and the API |
 | Configuration page (`web/`) | Plain HTML, CSS and JavaScript embedded in the binary. No framework, no build step |
-| Plugin (`plugin/`) | Decky Loader extension: installs the daemon, shows status and quick controls, displays the calibration color on the TV |
+| Plugin (`plugin/`) | Decky Loader extension: installs the daemon, shows status and quick controls, displays the calibration color or a game screenshot on the TV |
 
 The daemon runs four kinds of threads around one shared state:
 
@@ -161,6 +161,28 @@ TV screen is dismissed with B.
 Known limit: the reference is measured on the SDR Steam interface. HDR games
 may keep a slight drift.
 
+### 4.4 Trial
+
+A screenshot of the machine fills the TV and the strip follows it **through the capture**,
+like a game, even if the capture is paused. The daemon never computes colors
+from the file: the trial shows what the TV and gamescope really do to the image.
+
+- The page lists the images of one folder (JPEG, PNG, WebP, AVIF) and the folders
+  next to them. The daemon reads them, because the page may be open on a phone.
+  The last folder with images is kept as `trial.folder`.
+- Only the home directory can be opened, without its hidden folders, and links
+  that lead out of it are refused: without a password, the page is open to the
+  whole local network.
+- The page switches between the screenshots and turns the correction on and off.
+  It is the same setting as everywhere else, so the choice is kept.
+- The light settings and the layout can be changed meanwhile.
+- A calibration closes the trial, and a trial cannot start during a calibration.
+- It ends like a calibration: page gone for 30 s, or B on the TV.
+
+Known limits: the Steam interface shows the images in SDR, so they say nothing
+about the HDR settings. The thumbnails are the full files, so a folder of large
+images loads slowly.
+
 ## 5. WLED
 
 - UDP realtime, port 21324. Up to 490 LEDs fit in one DRGB packet. Longer
@@ -201,17 +223,19 @@ Port `web.port`, 8787 by default, on every interface. JSON only.
 | Route | Purpose |
 | ----- | ------- |
 | `GET /api/state` | Everything but the colors |
-| `GET /api/live` | Colors on the strip and status, polled ten times per second. `?editor` and `?calibration` keep the draft and the procedure alive |
+| `GET /api/live` | Colors on the strip and status, polled ten times per second. `?editor`, `?calibration` and `?trial` keep the draft, the procedure and the trial alive. They combine with `&` |
 | `GET /api/image` | The captured image, at most 320 px wide. `image` in `/api/live` changes with it |
 | `POST /api/config` | Merges a partial config, validates it and saves it |
 | `POST /api/capture` | `{paused}`, not persisted |
 | `POST /api/draft`, `/api/draft/close` | Section 3.3 |
 | `POST /api/wled/test`, `/api/wled/fix` | Section 5 |
 | `POST /api/calibration/…` | `start`, `adjust`, `go`, `review`, `compare`, `save`, `cancel` |
-| `GET /api/calibration/color` | Color to show on the TV |
+| `GET /api/folder`, `/api/folder/image` | `?path=`: a folder, the saved one by default, or an image. Section 4.4 |
+| `POST /api/trial`, `/api/trial/close` | `{image}`, its path. Section 4.4 |
+| `GET /api/screen` | What to show on the TV: a color, a screenshot or nothing |
 | `POST /api/password`, `/api/login` | Section 7.1 |
 | `GET /api/qr` | QR code of the page address |
-| `GET /screen` | Full-screen calibration color, for setups without Decky |
+| `GET /screen` | The same, full screen, for setups without Decky |
 
 ### 7.1 Security
 
@@ -235,8 +259,8 @@ Port `web.port`, 8787 by default, on every interface. JSON only.
 - Uninstalling keeps the config file.
 - Decky runs as root and gives the backend no user session: `systemctl --user`
   needs `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` filled in.
-- The backend polls the calibration color and emits an event. The frontend then
-  opens a full-screen route. Leaving it cancels the calibration.
+- The backend polls `/api/screen` and emits an event. The frontend then opens a
+  full-screen route. Leaving it cancels the calibration or closes the trial.
 
 ## 9. Release
 

@@ -27,6 +27,9 @@ node_name = "gamescope"  # PipeWire media.name of the capture
 port = 8787              # configuration page; restart the daemon to apply
 # password_hash = "..."  # set from the page; delete this line if you forgot it
 
+[trial]
+# folder = "/home/me/Pictures"  # screenshots to show on the TV, under the home directory
+
 [correction]             # result of the calibration
 enabled = false
 # saved_at = 1797508800  # date of the calibration, in seconds since 1970

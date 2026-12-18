@@ -12,7 +12,7 @@ HDMI signal is not touched, and nothing leaves your network.
 - **A web page to configure it**, from a phone or a computer, with a live
   preview of the screen and the LEDs.
 - **Color calibration.** Match the strip to your TV on 20 colors, and a
-  correction is applied from then on.
+  correction is applied from then on. Then judge it on your own screenshots.
 - **A Decky plugin** for everyday controls from the Steam interface.
 
 ## Requirements
@@ -111,6 +111,18 @@ The plugin displays the colors on the TV. Without Decky, open
 The correction is computed for the image as it is when you calibrate. Switching
 between SDR and HDR may need a new calibration.
 
+## Try it on a game
+
+In the **Calibration** tab, choose a folder of the console and pick one of its
+images (JPEG, PNG, WebP or AVIF). It fills the TV and the strip follows it like a
+game, even if the capture is paused. Switch the correction on and off to compare,
+or adjust the **Light** tab meanwhile. Press B on the TV or close the image from
+the page.
+
+Only your home directory can be opened, without its hidden folders. Steam keeps
+its screenshots in a hidden folder: copy them elsewhere, or choose another
+screenshot folder in the Steam settings.
+
 ## Configuration file
 
 Everything is in `~/.config/gamescope-led-sync/config.toml`. You can edit it by
@@ -121,7 +133,7 @@ from the page or the plugin removes comments.
 **Forgotten password:** delete the `password_hash` line. The machine itself
 never needs the password. The page uses plain HTTP, so use a password you don't
 use elsewhere. Without a password, anyone on your network can open the page and
-see the captured image.
+see the captured image and the images of your home directory.
 
 ## Troubleshooting
 

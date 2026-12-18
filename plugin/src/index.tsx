@@ -37,7 +37,8 @@ interface Live {
   status: { paused: boolean; capture: string; fps: number; hdr: boolean; sending: boolean; wled_error: string | null };
 }
 
-type Color = [number, number, number] | null;
+/** What the TV has to show full screen. */
+type Screen = { color: [number, number, number] } | { image: string; port: number } | null;
 
 const call = callable<[path: string, body?: object], { data?: unknown; error?: string; down?: boolean }>("api");
 const getQr = callable<[], string | null>("qr");
@@ -273,25 +274,31 @@ function Content() {
   );
 }
 
-// ------------------------------------------------------------------ calibration screen
+// ------------------------------------------------------------------ full screen
 
-const ROUTE = "/gamescope-led-sync/calibration";
-let color: Color = null;
+const ROUTE = "/gamescope-led-sync/screen";
+let screen: Screen = null;
 let open = false;
 
-/** Nothing but the color: the strip is compared with it, and the daemon
- * measures it through the capture. */
-function CalibrationScreen() {
-  const [shown, setShown] = useState<Color>(color);
+function background(shown: Screen): string {
+  if (!shown) return "#000";
+  if ("color" in shown) return `rgb(${shown.color.join(",")})`;
+  return `center / cover url(http://127.0.0.1:${shown.port}${shown.image})`;
+}
+
+/** Nothing but the calibration color or the game screenshot: the strip is
+ * compared with it, and the daemon reads it through the capture. */
+function FullScreen() {
+  const [shown, setShown] = useState<Screen>(screen);
 
   useEffect(() => {
     open = true;
-    const listener = addEventListener<[Color]>("calibration_color", (next) => next && setShown(next));
+    const listener = addEventListener<[Screen]>("screen", (next) => next && setShown(next));
     return () => {
       open = false;
-      removeEventListener("calibration_color", listener);
-      // Closed here and not from the page: the wizard ends with it.
-      if (color) api("calibration/cancel", {}).catch(() => {});
+      removeEventListener("screen", listener);
+      // Closed here and not from the page: what it was showing ends with it.
+      if (screen) api("color" in screen ? "calibration/cancel" : "trial/close", {}).catch(() => {});
     };
   }, []);
 
@@ -301,20 +308,15 @@ function CalibrationScreen() {
       noFocusRing
       onActivate={() => {}}
       onCancelButton={() => Navigation.NavigateBack()}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 10000,
-        background: shown ? `rgb(${shown.join(",")})` : "#000",
-      }}
+      style={{ position: "fixed", inset: 0, zIndex: 10000, background: background(shown) }}
     >
       {null}
     </Focusable>
   );
 }
 
-function onColor(next: Color) {
-  color = next;
+function onScreen(next: Screen) {
+  screen = next;
   if (next && !open) {
     open = true;
     Navigation.CloseSideMenus();
@@ -325,11 +327,11 @@ function onColor(next: Color) {
 }
 
 export default definePlugin(() => {
-  routerHook.addRoute(ROUTE, CalibrationScreen, { exact: true });
-  const listener = addEventListener<[Color]>("calibration_color", onColor);
+  routerHook.addRoute(ROUTE, FullScreen, { exact: true });
+  const listener = addEventListener<[Screen]>("screen", onScreen);
   // The interface may have been reloaded in the middle of a calibration.
-  api<{ color: Color }>("calibration/color")
-    .then((answer) => onColor(answer.color))
+  api<{ screen: Screen }>("screen")
+    .then((answer) => onScreen(answer.screen))
     .catch(() => {});
   return {
     name: "Gamescope LED Sync",
@@ -337,7 +339,7 @@ export default definePlugin(() => {
     content: <Content />,
     icon: <FaLightbulb />,
     onDismount() {
-      removeEventListener("calibration_color", listener);
+      removeEventListener("screen", listener);
       routerHook.removeRoute(ROUTE);
     },
   };

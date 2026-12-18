@@ -6,12 +6,15 @@ use {
         calibration::{Calibration, PALETTE},
         config::{Config, Segment},
         engine::identify_color,
-        layout, wled,
+        layout,
+        trial::{self, Trial},
+        wled,
     },
     argon2::{
         Argon2,
         password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     },
+    percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode},
     serde::{Deserialize, de::DeserializeOwned},
     serde_json::{Value, json},
     std::{
@@ -19,6 +22,7 @@ use {
         io::Read,
         net::{IpAddr, Ipv4Addr, UdpSocket},
         panic::{AssertUnwindSafe, catch_unwind},
+        path::Path,
         sync::Arc,
         thread,
         time::{Duration, Instant, SystemTime},
@@ -351,6 +355,24 @@ fn calibration_json(c: &Calibration) -> Value {
     })
 }
 
+/// What the TV has to show full screen, if anything.
+fn screen_json(state: &State) -> Value {
+    if let Some(calibration) = &state.calibration {
+        json!({ "color": calibration.screen_color() })
+    } else if let Some(trial) = &state.trial {
+        // The plugin shows it from a page of Steam, hence the port.
+        json!({
+            "image": format!(
+                "/api/folder/image?path={}",
+                utf8_percent_encode(&trial.image, NON_ALPHANUMERIC)
+            ),
+            "port": state.config.web.port,
+        })
+    } else {
+        Value::Null
+    }
+}
+
 fn state_json(state: &State) -> Value {
     let mut config = serde_json::to_value(&state.config).expect("the config is plain data");
     let has_password = state.config.web.password_hash.is_some();
@@ -383,21 +405,67 @@ fn status_json(state: &State) -> Value {
     })
 }
 
+/// The `path` parameter, the only one of its query.
+fn path_parameter(query: &str) -> Result<Option<String>, Reply> {
+    let Some(value) = query.strip_prefix("path=") else {
+        return Ok(None);
+    };
+    let path = percent_decode_str(value)
+        .decode_utf8()
+        .map_err(bad_request)?;
+    Ok(Some(path.into_owned()))
+}
+
+/// The given folder. By default the saved one, or the home directory if there
+/// is none or if it is gone.
+fn folder(app: &App, path: Option<String>) -> Outcome {
+    let folder = match path {
+        Some(path) => trial::list(&app.home, Path::new(&path)),
+        None => {
+            let saved = app.state().config.trial.folder.clone();
+            saved
+                .and_then(|path| trial::list(&app.home, &path).ok())
+                .map_or_else(|| trial::list(&app.home, &app.home), Ok)
+        },
+    };
+    let folder = folder.map_err(bad_request)?;
+    Ok(Reply::json(json!({
+        "path": folder.path,
+        "parent": folder.parent,
+        "folders": folder.folders,
+        "images": folder.images,
+    })))
+}
+
 fn get(app: &App, path: &str, query: &str) -> Outcome {
     match path {
+        "/api/folder" => folder(app, path_parameter(query)?),
+        "/api/folder/image" => {
+            let path = path_parameter(query)?.unwrap_or_default();
+            let (kind, file) =
+                trial::find(&app.home, Path::new(&path)).map_err(|e| Reply::error(404, e))?;
+            let image = std::fs::read(file).map_err(|e| Reply::error(404, e))?;
+            Ok(Reply::new(200, kind, image))
+        },
         "/api/state" => Ok(Reply::json(state_json(&app.state()))),
         "/api/live" => {
             let mut state = app.state();
             let now = Instant::now();
-            if query == "editor"
+            let alive = |what: &str| query.split('&').any(|q| q == what);
+            if alive("editor")
                 && let Some(draft) = &mut state.draft
             {
                 draft.seen = now;
             }
-            if query == "calibration"
+            if alive("calibration")
                 && let Some(calibration) = &mut state.calibration
             {
                 calibration.seen = now;
+            }
+            if alive("trial")
+                && let Some(trial) = &mut state.trial
+            {
+                trial.seen = now;
             }
             let colors: String = state
                 .colors
@@ -417,6 +485,7 @@ fn get(app: &App, path: &str, query: &str) -> Outcome {
                 "status": status_json(&state),
                 "draft": state.draft.is_some(),
                 "calibration": state.calibration.as_ref().map(calibration_json),
+                "trial": state.trial.as_ref().map(|t| &t.image),
             })))
         },
         "/api/image" => {
@@ -424,9 +493,9 @@ fn get(app: &App, path: &str, query: &str) -> Outcome {
             let image = image.ok_or_else(|| Reply::error(404, "nothing is being captured"))?;
             Ok(Reply::new(200, "image/bmp", image))
         },
-        "/api/calibration/color" => {
-            let color = app.state().calibration.as_ref().map(|c| c.screen_color());
-            Ok(Reply::json(json!({ "color": color })))
+        "/api/screen" => {
+            let screen = screen_json(&app.state());
+            Ok(Reply::json(json!({ "screen": screen })))
         },
         "/api/qr" => {
             let url = page_url(&app.state());
@@ -518,6 +587,10 @@ fn post(app: &App, path: &str, body: &str) -> Outcome {
     struct Pause {
         paused: bool,
     }
+    #[derive(Deserialize)]
+    struct Choice {
+        image: String,
+    }
     match path {
         "/api/config" => patch_config(app, parse(body)?),
         "/api/password" => set_password(app, body),
@@ -544,6 +617,24 @@ fn post(app: &App, path: &str, body: &str) -> Outcome {
             app.state().draft = None;
             ok()
         },
+        "/api/trial" => {
+            let Choice { image } = parse(body)?;
+            trial::find(&app.home, Path::new(&image)).map_err(bad_request)?;
+            let mut state = app.state();
+            needs_segment(&state)?;
+            if state.calibration.is_some() {
+                return Err(Reply::error(409, "a calibration is in progress"));
+            }
+            state.trial = Some(Trial {
+                image,
+                seen: Instant::now(),
+            });
+            ok()
+        },
+        "/api/trial/close" => {
+            app.state().trial = None;
+            ok()
+        },
         "/api/wled/test" => {
             let report = wled::test(&parse::<Host>(body)?.checked()?).map_err(bad_request)?;
             Ok(Reply::json(json!({
@@ -562,6 +653,14 @@ fn post(app: &App, path: &str, body: &str) -> Outcome {
             Some(action) => calibrate(app, action, body),
             None => Err(Reply::error(404, "not found")),
         },
+    }
+}
+
+fn needs_segment(state: &State) -> Result<(), Reply> {
+    if state.config.segments.iter().any(|s| s.enabled) {
+        Ok(())
+    } else {
+        Err(bad_request("the layout needs at least one enabled segment"))
     }
 }
 
@@ -586,10 +685,9 @@ fn calibrate(app: &App, action: &str, body: &str) -> Outcome {
 
     let mut state = app.state();
     if action == "start" {
-        if !state.config.segments.iter().any(|s| s.enabled) {
-            return Err(bad_request("the layout needs at least one enabled segment"));
-        }
+        needs_segment(&state)?;
         state.draft = None;
+        state.trial = None;
         state.calibration = Some(Calibration::new());
         return Ok(Reply::json(calibration_json(
             state.calibration.as_ref().expect("just set"),
@@ -852,7 +950,7 @@ mod tests {
                 "[light]\nsaturation = 2.3\ngamma_hdr = 1.4\nbrightness = 0.75\n{ONE_SEGMENT}"
             ),
         );
-        assert_eq!(c.get("/api/calibration/color").1, "{\"color\":null}");
+        assert_eq!(c.get("/api/screen").1, "{\"screen\":null}");
         assert_eq!(
             c.post("/api/calibration/adjust", json!({"rgb": [1, 2, 3]}))
                 .0,
@@ -860,8 +958,8 @@ mod tests {
         );
         assert_eq!(c.post("/api/calibration/start", json!({})).0, 200);
         assert_eq!(
-            c.get("/api/calibration/color").1,
-            "{\"color\":[255,255,255]}"
+            c.get("/api/screen").1,
+            "{\"screen\":{\"color\":[255,255,255]}}"
         );
         for step in 1..=8 {
             c.post("/api/calibration/adjust", json!({ "rgb": [200, 150, 100] }));
@@ -893,6 +991,45 @@ mod tests {
         c.post("/api/calibration/cancel", json!({}));
         assert_eq!(std::fs::read_to_string(&c.path).unwrap(), before);
         assert!(c.app.state().calibration.is_none());
+    }
+
+    #[test]
+    fn a_trial_shows_an_image_of_the_chosen_folder() {
+        let c = client("trial", ONE_SEGMENT);
+        let json = |path: &str| serde_json::from_str::<Value>(&c.get(path).1).unwrap();
+        let shots = c.app.home.join("Captures d'écran");
+        std::fs::create_dir(&shots).unwrap();
+        std::fs::write(shots.join("100% (1).png"), "pixels").unwrap();
+
+        // Nothing chosen yet: the home directory.
+        let home = json("/api/folder");
+        assert!(home["parent"].is_null());
+        assert_eq!(home["folders"], json!(["Captures d'écran"]));
+        c.post("/api/config", json!({ "trial": { "folder": shots } }));
+        let folder = json("/api/folder");
+        assert_eq!(folder["images"], json!(["100% (1).png"]));
+
+        let image = format!("{}/100% (1).png", folder["path"].as_str().unwrap());
+        assert_eq!(c.post("/api/trial", json!({ "image": image })).0, 200);
+        assert_eq!(json("/api/live?editor&trial")["trial"], image);
+        let path = json("/api/screen")["screen"]["image"].clone();
+        assert_eq!(c.get(path.as_str().unwrap()), (200, "pixels".into()));
+        assert_eq!(c.post("/api/trial/close", json!({})).0, 200);
+        assert!(json("/api/screen")["screen"].is_null());
+
+        let outside = json!({ "image": "/usr/share/x.png" });
+        assert_eq!(c.post("/api/trial", outside).0, 400);
+        assert_eq!(c.get("/api/folder?path=%2Fetc").0, 400);
+        assert_eq!(c.get("/api/folder/image?path=%2Fetc%2Fpasswd").0, 404);
+
+        // The calibration needs the screen for itself.
+        c.post("/api/trial", json!({ "image": image }));
+        c.post("/api/calibration/start", json!({}));
+        assert!(c.app.state().trial.is_none());
+        assert_eq!(c.post("/api/trial", json!({ "image": image })).0, 409);
+
+        std::fs::remove_dir_all(&shots).unwrap();
+        assert!(json("/api/folder")["parent"].is_null(), "back to the home");
     }
 
     #[test]

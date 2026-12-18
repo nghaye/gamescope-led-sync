@@ -615,6 +615,39 @@ details[open] summary {
   opacity: 0.35;
 }
 
+.folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.images {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.images button {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 6px;
+  overflow-wrap: anywhere;
+}
+
+.images [aria-pressed="true"] {
+  outline: 2px solid var(--text);
+}
+
+.images img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
 table {
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;

@@ -110,7 +110,7 @@ class Api(Base):
                 refused = self.path.endswith("refused")
                 self.send_response(400 if refused else 200)
                 self.end_headers()
-                self.wfile.write(b'{"error": "too bright"}' if refused else b'{"color": [1, 2, 3]}')
+                self.wfile.write(b'{"error": "too bright"}' if refused else b'{"screen": {"color": [1, 2, 3]}}')
 
             do_GET = do_POST = answer
 
@@ -128,7 +128,7 @@ class Api(Base):
         return asyncio.run(main.Plugin().api(*args))
 
     def test_relays_to_the_port_of_the_config_file(self):
-        self.assertEqual(self.call("live"), {"data": {"color": [1, 2, 3]}})
+        self.assertEqual(self.call("live"), {"data": {"screen": {"color": [1, 2, 3]}}})
         self.call("capture", {"paused": True})
         self.assertEqual(
             self.received,
@@ -148,7 +148,7 @@ class Api(Base):
             main.CONFIG.write_text(text)
             self.assertEqual(main._port(), 8787, text)
 
-    def test_calibration_color_is_announced_once(self):
+    def test_screen_is_announced_once(self):
         main.decky.emit.reset_mock()
 
         async def run():
@@ -156,7 +156,7 @@ class Api(Base):
                 await asyncio.wait_for(main.Plugin()._main(), 0.9)
 
         asyncio.run(run())
-        main.decky.emit.assert_awaited_once_with("calibration_color", [1, 2, 3])
+        main.decky.emit.assert_awaited_once_with("screen", {"color": [1, 2, 3]})
 
 
 if __name__ == "__main__":

@@ -107,7 +107,7 @@ impl Engine {
                 }
             }));
         }
-        if state.paused && state.draft.is_none() {
+        if state.paused && state.draft.is_none() && state.trial.is_none() {
             self.smoothed.clear();
             return Action::Release;
         }
@@ -394,6 +394,20 @@ mod tests {
             s.config.capture.idle = idle;
             assert_eq!(engine.tick(&mut s, None), Action::Release);
         }
+    }
+
+    #[test]
+    fn a_trial_follows_the_screen_even_when_paused() {
+        let (app, mut engine) = setup("trial");
+        let mut s = app.state();
+        s.paused = true;
+        s.trial = Some(crate::trial::Trial {
+            image: String::new(),
+            seen: Instant::now(),
+        });
+        assert_eq!(shown(engine.tick(&mut s, Some((&flat(80), 1))))[0], [80; 3]);
+        s.trial = None;
+        assert_eq!(engine.tick(&mut s, Some((&flat(80), 1))), Action::Release);
     }
 
     #[test]

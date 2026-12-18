@@ -20,6 +20,7 @@ pub struct Config {
     pub capture: Capture,
     pub web: Web,
     pub correction: Correction,
+    pub trial: Trial,
     #[serde(rename = "segment")]
     pub segments: Vec<Segment>,
 }
@@ -31,6 +32,14 @@ pub struct Wled {
     pub host: Option<String>,
     pub port: u16,
     pub timeout_s: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Trial {
+    /// Where the page looks for screenshots. Checked when it is opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
 }
 
 /// Adjustments to taste. They apply to every segment.
